@@ -85,12 +85,27 @@ def generate_bom(
         if not topo.is_watertight:
             all_watertight = False
 
+        # Per-slot surface area breakdown for multi-material transparency
+        slot_areas_cm2: Dict[str, float] = {}
+        if len(mesh.slot_names) > 0 and len(mesh.face_slots) == len(mesh.indices):
+            v = mesh.vertices.astype(np.float64)
+            tri = mesh.indices.astype(np.int64)
+            tri_areas_m2 = 0.5 * np.linalg.norm(
+                np.cross(v[tri[:, 1]] - v[tri[:, 0]], v[tri[:, 2]] - v[tri[:, 0]]), axis=1
+            )
+            for s_idx, s_name in enumerate(mesh.slot_names):
+                mask = mesh.face_slots == s_idx
+                if np.any(mask):
+                    slot_areas_cm2[s_name] = round(float(np.sum(tri_areas_m2[mask]) * 1e4), 4)
+
         items.append(
             {
                 "part_index": idx,
                 "name": mesh.name or f"part_{idx}",
                 "stable_id": mesh.stable_id,
                 "material_slot": slot,
+                "slot_names": list(mesh.slot_names),
+                "slot_areas_cm2": slot_areas_cm2,
                 "density_g_cm3": round(density, 4),
                 "dimensions_mm": [round(float(d), 3) for d in dims_mm],
                 "volume_cm3": round(float(vol_cm3), 4),
@@ -174,21 +189,53 @@ def _aabb_signed_distance(
     return -float(np.min(overlap)), overlap
 
 
+def _try_make_manifold(mesh: IndexedMesh):
+    """Convert an IndexedMesh to manifold3d.Manifold if available and valid, else return None."""
+    try:
+        import manifold3d as m3d  # type: ignore
+    except ImportError:
+        return None
+    if len(mesh.vertices) == 0 or len(mesh.indices) == 0:
+        return None
+    mm = m3d.Mesh64(
+        vert_properties=np.ascontiguousarray(mesh.vertices, dtype=np.float64),
+        tri_verts=np.ascontiguousarray(mesh.indices, dtype=np.uint32),
+    )
+    man = m3d.Manifold(mm)
+    if man.status() != m3d.Error.NoError:
+        return None
+    return man
+
+
 def check_assembly_interference(
     report: EvaluationReport,
     tolerance_mm: float = 0.01,
 ) -> Dict[str, Any]:
-    """Check all pairs of parts in an assembly for AABB overlap/interference and minimum clearance."""
+    """Check all pairs of parts in an assembly for collision/interference and minimum clearance.
+
+    Uses AABB broadphase followed by exact Manifold narrowphase volume intersection when manifold3d
+    is installed, eliminating false positives on hollow, curved, L-shaped, or rotated parts.
+    """
     meshes = collect_meshes(report.output)
     tol_m = max(0.0, float(tolerance_mm)) * 1e-3
     bounds: List[Tuple[str, np.ndarray, np.ndarray]] = []
+    manifolds: List[Any] = []
+    has_manifold = False
     for idx, m in enumerate(meshes):
         verts = m.vertices
         bounds.append((m.name or f"part_{idx}", verts.min(axis=0), verts.max(axis=0)))
+        man = _try_make_manifold(m)
+        manifolds.append(man)
+        if man is not None:
+            has_manifold = True
+
+    # Minimum volume threshold (mm^3) scaled loosely from tolerance_mm
+    vol_eps_mm3 = max(1e-4, (float(tolerance_mm) ** 3) * 0.5)
 
     interfering: List[Dict[str, Any]] = []
     touching: List[Dict[str, Any]] = []
     min_clearance_m = math.inf
+    used_narrowphase = False
 
     for i in range(len(bounds)):
         name_a, min_a, max_a = bounds[i]
@@ -198,21 +245,48 @@ def check_assembly_interference(
             if dist_m < min_clearance_m:
                 min_clearance_m = dist_m
             if dist_m < -tol_m:
-                ov_vol_mm3 = float(overlap_m[0] * overlap_m[1] * overlap_m[2] * 1e9)
-                interfering.append(
-                    {
-                        "part_a": name_a,
-                        "part_b": name_b,
-                        "penetration_mm": round(float(-dist_m * 1000.0), 4),
-                        "overlap_box_mm3": round(ov_vol_mm3, 3),
-                    }
-                )
+                ov_box_mm3 = float(overlap_m[0] * overlap_m[1] * overlap_m[2] * 1e9)
+                ma, mb = manifolds[i], manifolds[j]
+                if ma is not None and mb is not None:
+                    used_narrowphase = True
+                    inter = ma ^ mb
+                    inter_vol_mm3 = float(inter.volume() * 1e9) if not inter.is_empty() else 0.0
+                    if inter_vol_mm3 <= vol_eps_mm3:
+                        # AABBs overlapped, but exact solids do not intersect — no false positive!
+                        if inter_vol_mm3 > 0.0:
+                            touching.append(
+                                {
+                                    "part_a": name_a,
+                                    "part_b": name_b,
+                                    "clearance_mm": 0.0,
+                                }
+                            )
+                        continue
+                    interfering.append(
+                        {
+                            "part_a": name_a,
+                            "part_b": name_b,
+                            "penetration_mm": round(float(-dist_m * 1000.0), 4),
+                            "overlap_box_mm3": round(ov_box_mm3, 3),
+                            "intersection_volume_mm3": round(inter_vol_mm3, 4),
+                        }
+                    )
+                else:
+                    interfering.append(
+                        {
+                            "part_a": name_a,
+                            "part_b": name_b,
+                            "penetration_mm": round(float(-dist_m * 1000.0), 4),
+                            "overlap_box_mm3": round(ov_box_mm3, 3),
+                        }
+                    )
             elif abs(dist_m) <= tol_m:
                 touching.append({"part_a": name_a, "part_b": name_b, "clearance_mm": round(float(dist_m * 1000.0), 4)})
 
+    method = "narrowphase_manifold" if (has_manifold and (used_narrowphase or not interfering)) else "aabb_broadphase"
     return {
         "schema": "forma.interference/0.5",
-        "check_method": "aabb_broadphase",
+        "check_method": method,
         "model_name": report.fir.model_name,
         "part_count": len(bounds),
         "pairs_checked": len(bounds) * (len(bounds) - 1) // 2,

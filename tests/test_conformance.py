@@ -1300,5 +1300,74 @@ model bad_bevel {
                 step_p = export_step(rep, Path(td) / f"{f.stem}.step")
                 self.assertTrue(validate_step(step_p)["valid"], msg=f"{f.name} STEP invalid")
 
+    def test_78_manifold_csg_backend_and_fallback(self) -> None:
+        import os
+        from formalang.geometry import detect_csg_backend, validate_mesh
+
+        plate_src = (ROOT / "examples" / "mounting_plate.forma").read_text(encoding="utf-8")
+        old_env = os.environ.get("FORMA_CSG_BACKEND")
+        try:
+            os.environ["FORMA_CSG_BACKEND"] = "manifold"
+            info_m = detect_csg_backend()
+            self.assertEqual(info_m["backend"], "manifold3d")
+            rep_m = self.evaluator.evaluate(self.compiler.compile_source(plate_src, filename="mounting_plate.forma"))
+            topo_m = validate_mesh(rep_m.output)
+            self.assertTrue(topo_m.is_watertight)
+
+            os.environ["FORMA_CSG_BACKEND"] = "omega_bsp"
+            info_b = detect_csg_backend()
+            self.assertEqual(info_b["backend"], "omega_bsp_cpp")
+            rep_b = self.evaluator.evaluate(self.compiler.compile_source(plate_src, filename="mounting_plate.forma"))
+            topo_b = validate_mesh(rep_b.output)
+            self.assertTrue(topo_b.is_watertight)
+
+            # Both CSG backends agree closely on net solid volume
+            self.assertAlmostEqual(topo_m.signed_volume, topo_b.signed_volume, delta=1e-7)
+        finally:
+            if old_env is None:
+                os.environ.pop("FORMA_CSG_BACKEND", None)
+            else:
+                os.environ["FORMA_CSG_BACKEND"] = old_env
+
+    def test_79_narrowphase_interference_no_false_positive(self) -> None:
+        from formalang.bom import check_assembly_interference
+
+        # L-shaped solid with a smaller cube nestled cleanly inside its empty concave corner:
+        # AABBs overlap strongly, but exact solids do not intersect at all.
+        src = """@version 1.2;
+model l_fit {
+  shape a = move(box(100mm, 20mm, 20mm), (50mm, 10mm, 10mm));
+  shape b = move(box(20mm, 80mm, 20mm), (10mm, 60mm, 10mm));
+  shape l_shape = union(a, b);
+  shape filler = move(box(40mm, 40mm, 20mm), (50mm, 50mm, 10mm));
+  shape asm = group([l_shape, filler]);
+  output asm;
+}
+"""
+        rep = self.evaluator.evaluate(self.compiler.compile_source(src, filename="l_fit.forma"))
+        res = check_assembly_interference(rep)
+        self.assertEqual(res["check_method"], "narrowphase_manifold")
+        self.assertEqual(res["status"], "PASS")
+        self.assertEqual(res["interfering_count"], 0)
+
+    def test_80_occt_adapter_and_metrology_metadata(self) -> None:
+        from formalang.brep_adapter import compute_precision_metrology, occt_export_analytic_step
+
+        src = (ROOT / "examples" / "modular_enclosure_assembly.forma").read_text(encoding="utf-8")
+        rep = self.evaluator.evaluate(self.compiler.compile_source(src, filename="modular_enclosure_assembly.forma"))
+        met = compute_precision_metrology(rep)
+        self.assertIn("csg_backend", met)
+        self.assertEqual(met["csg_backend"]["backend"], "manifold3d")
+        self.assertIn("brep_backend", met)
+        self.assertIn("all_valid_solids", met)
+        self.assertTrue(met["all_valid_solids"])
+        self.assertIn("warnings", met)
+        with tempfile.TemporaryDirectory() as td:
+            out_step = Path(td) / "analytic.step"
+            occt_res = occt_export_analytic_step(rep, out_step)
+            if not met["brep_backend"]["available"]:
+                self.assertIsNone(occt_res)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

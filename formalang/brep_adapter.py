@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import importlib.util
 import math
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
 from .bom import _density_for_slot, _mesh_primary_slot
 from .eval import EvaluationReport
-from .geometry import IndexedMesh, collect_meshes, validate_mesh
+from .geometry import IndexedMesh, collect_meshes, detect_csg_backend, validate_mesh
 
 
 def detect_occt_backend() -> Dict[str, Any]:
@@ -204,6 +205,7 @@ def compute_precision_metrology(report: EvaluationReport) -> Dict[str, Any]:
     return {
         "schema": "forma.metrology/1.0",
         "model_name": report.fir.model_name,
+        "csg_backend": detect_csg_backend(),
         "brep_backend": detect_occt_backend(),
         "all_valid_solids": all_valid_solids,
         "multi_slot_density_approximation": multi_slot_approx,
@@ -217,3 +219,57 @@ def compute_precision_metrology(report: EvaluationReport) -> Dict[str, Any]:
         "principal_moments_g_mm2": [round(float(v * 1e9), 3) for v in eigvals],
         "tessellation_audit": compute_analytic_tessellation_audit(report),
     }
+
+
+def occt_export_analytic_step(report: EvaluationReport, out_path: Path) -> Optional[Path]:
+    """Export true analytic B-Rep STEP AP214 when Open CASCADE (OCP) is installed.
+
+    Returns the written Path on success, or None if OCP is unavailable so callers can
+    fall back to the faceted AP214 mesh exporter.
+    """
+    backend = detect_occt_backend()
+    if not backend["available"] or backend["binding"] != "OCP":
+        return None
+    try:
+        from OCP.BRep import BRep_Builder  # type: ignore
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere  # type: ignore
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # type: ignore
+        from OCP.IFSelect import IFSelect_RetDone  # type: ignore
+        from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer  # type: ignore
+        from OCP.TopoDS import TopoDS_Compound  # type: ignore
+    except ImportError:
+        return None
+
+    builder = BRep_Builder()
+    compound = TopoDS_Compound()
+    builder.MakeCompound(compound)
+    added = 0
+    for node in report.fir.nodes:
+        op = node.operation_kind
+        p = node.typed_parameters
+        if op == "box":
+            x, y, z = float(p["x"]) * 1000.0, float(p["y"]) * 1000.0, float(p["z"]) * 1000.0
+            shape = BRepPrimAPI_MakeBox(gp_Pnt(-x / 2, -y / 2, -z / 2), x, y, z).Shape()
+            builder.Add(compound, shape)
+            added += 1
+        elif op == "cylinder":
+            r, h = float(p["r"]) * 1000.0, float(p["h"]) * 1000.0
+            ax = gp_Ax2(gp_Pnt(0.0, 0.0, -h / 2), gp_Dir(0.0, 0.0, 1.0))
+            shape = BRepPrimAPI_MakeCylinder(ax, r, h).Shape()
+            builder.Add(compound, shape)
+            added += 1
+        elif op == "sphere":
+            r = float(p["r"]) * 1000.0
+            shape = BRepPrimAPI_MakeSphere(r).Shape()
+            builder.Add(compound, shape)
+            added += 1
+
+    if added == 0:
+        return None
+    writer = STEPControl_Writer()
+    writer.Transfer(compound, STEPControl_AsIs)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    status = writer.Write(str(out_path))
+    if status != IFSelect_RetDone:
+        return None
+    return out_path

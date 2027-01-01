@@ -8,7 +8,8 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+import os
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -1069,6 +1070,107 @@ def transform_geometry(geom: GeometryValue, op: str, params: Dict[str, object]) 
 
 # --- Native CSG Boolean Operations ---
 
+def detect_csg_backend() -> Dict[str, Any]:
+    """Return active CSG backend metadata ('manifold3d' when installed, else 'omega_bsp_cpp')."""
+    forced = os.environ.get("FORMA_CSG_BACKEND", "auto").strip().lower()
+    m3d = None
+    if forced != "omega_bsp":
+        try:
+            import manifold3d as m3d  # type: ignore
+        except ImportError:
+            m3d = None
+    if m3d is not None and forced in ("auto", "manifold", "manifold3d"):
+        ver = ".".join(str(x) for x in m3d.version()) if hasattr(m3d, "version") else "unknown"
+        return {"backend": "manifold3d", "version": ver, "precision": "f64", "fallback_available": _NATIVE_LIB is not None}
+    return {"backend": "omega_bsp_cpp", "version": "1.2.0", "precision": "f64", "fallback_available": False}
+
+
+def _csg_boolean_manifold(
+    a: IndexedMesh,
+    b: IndexedMesh,
+    op: str,
+    slots_a: np.ndarray,
+    slots_b: np.ndarray,
+    slot_names: List[str],
+    budget: GeometryBudget,
+) -> Optional[IndexedMesh]:
+    """Execute exact manifold CSG via elalish/manifold (Mesh64) preserving face_id material slots.
+    Returns None if manifold3d is unavailable or rejects an input mesh so caller can fall back cleanly.
+    """
+    forced = os.environ.get("FORMA_CSG_BACKEND", "auto").strip().lower()
+    if forced == "omega_bsp":
+        return None
+    try:
+        import manifold3d as m3d  # type: ignore
+    except ImportError:
+        return None
+
+    va = np.ascontiguousarray(a.vertices, dtype=np.float64)
+    ia = np.ascontiguousarray(a.indices, dtype=np.uint32)
+    vb = np.ascontiguousarray(b.vertices, dtype=np.float64)
+    ib = np.ascontiguousarray(b.indices, dtype=np.uint32)
+
+    if not np.all(np.isfinite(va)) or not np.all(np.isfinite(vb)):
+        raise GeometryError("E3052", f"CSG '{op}' failed: Non-finite vertex coordinates", operation=op)
+
+    ma_mesh = m3d.Mesh64(
+        vert_properties=va,
+        tri_verts=ia,
+        face_id=np.ascontiguousarray(slots_a, dtype=np.uint32),
+    )
+    mb_mesh = m3d.Mesh64(
+        vert_properties=vb,
+        tri_verts=ib,
+        face_id=np.ascontiguousarray(slots_b, dtype=np.uint32),
+    )
+    ma = m3d.Manifold(ma_mesh)
+    mb = m3d.Manifold(mb_mesh)
+    if ma.status() != m3d.Error.NoError or mb.status() != m3d.Error.NoError:
+        return None
+
+    if op == "union":
+        res = ma + mb
+    elif op == "difference":
+        res = ma - mb
+    elif op == "intersect":
+        res = ma ^ mb
+    else:
+        raise GeometryError("E3050", f"Unsupported CSG op '{op}'", operation=op)
+
+    if res.status() != m3d.Error.NoError:
+        return None
+    if res.is_empty():
+        return IndexedMesh(
+            vertices=np.zeros((0, 3), dtype=np.float64),
+            indices=np.zeros((0, 3), dtype=np.uint32),
+            face_slots=np.zeros((0,), dtype=np.int32),
+            slot_names=slot_names,
+            representation="EmptySolid",
+        )
+    if res.num_tri() > budget.max_triangles:
+        raise ResourceLimitError(
+            "E6003",
+            f"CSG exceeded max_triangles budget ({budget.max_triangles})",
+            operation=op,
+        )
+
+    out_mesh = res.to_mesh64()
+    verts = np.asarray(out_mesh.vert_properties, dtype=np.float64)[:, :3].copy()
+    indices = np.asarray(out_mesh.tri_verts, dtype=np.uint32).copy()
+    if out_mesh.face_id is not None and len(out_mesh.face_id) == len(indices):
+        fslots = np.clip(np.asarray(out_mesh.face_id, dtype=np.int32), 0, max(0, len(slot_names) - 1)).copy()
+    else:
+        fslots = np.zeros((len(indices),), dtype=np.int32)
+
+    return IndexedMesh(
+        vertices=verts,
+        indices=indices,
+        face_slots=fslots,
+        slot_names=slot_names,
+        representation="MeshSolid",
+    )
+
+
 def csg_boolean(a: IndexedMesh, b: IndexedMesh, op: str, budget: GeometryBudget) -> IndexedMesh:
     if budget.cancelled:
         raise ResourceLimitError("E6002", "Evaluation cancelled", operation=op)
@@ -1078,8 +1180,6 @@ def csg_boolean(a: IndexedMesh, b: IndexedMesh, op: str, budget: GeometryBudget)
     op_map = {"union": 0, "difference": 1, "intersect": 2}
     if op not in op_map:
         raise GeometryError("E3050", f"Unsupported CSG op '{op}'", operation=op)
-    if _NATIVE_LIB is None:
-        raise GeometryError("E3051", "Native C++ CSG library (libomega_geometry.so) not loaded", operation=op)
 
     slot_names = list(a.slot_names)
     b_slot_remap = []
@@ -1091,6 +1191,14 @@ def csg_boolean(a: IndexedMesh, b: IndexedMesh, op: str, budget: GeometryBudget)
             slot_names.append(sn)
     slots_a = np.ascontiguousarray(a.face_slots, dtype=np.int32)
     slots_b = np.ascontiguousarray(np.array([b_slot_remap[int(s)] for s in b.face_slots], dtype=np.int32))
+
+    # Prefer official elalish/manifold (Mesh64) backend when installed
+    manifold_out = _csg_boolean_manifold(a, b, op, slots_a, slots_b, slot_names, budget)
+    if manifold_out is not None:
+        return manifold_out
+
+    if _NATIVE_LIB is None:
+        raise GeometryError("E3051", "Neither manifold3d nor native C++ CSG library (libomega_geometry.so) is available", operation=op)
 
     va = np.ascontiguousarray(a.vertices, dtype=np.float64)
     ia = np.ascontiguousarray(a.indices, dtype=np.uint32)

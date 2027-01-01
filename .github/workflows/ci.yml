@@ -18,14 +18,14 @@ jobs:
           python-version: "3.11"
 
       - name: Install runtime dependencies
-        run: python3 -m pip install --upgrade pip numpy
+        run: python3 -m pip install --upgrade pip numpy manifold3d
 
       - name: Build native C++17 Omega Geometry kernel
         run: |
           cd native/omega_geometry
           g++ -O3 -std=c++17 -shared -fPIC -Wall -Wextra omega_geometry.cpp -o libomega_geometry.so
 
-      - name: Run 77-test conformance suite
+      - name: Run 80-test conformance suite
         run: python3 -m unittest tests/test_conformance.py -v
 
       - name: Verify CLI export, STEP, BOM, interference, metrology, and goal-seek gates
