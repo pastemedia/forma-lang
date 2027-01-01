@@ -129,12 +129,9 @@ class FormaStudioSession:
         }
 
 
-def generate_standalone_studio_html(out_html: Path) -> Path:
-    """
-    Generates a 100% offline, interactive FormaStudio v0.3 HTML workspace with live parametric
-    rebuilding, .formapatch.json generator, undo/redo history, and Z-up 3D viewport (zero CDN).
-    """
-    html = """<!DOCTYPE html>
+def _render_standalone_studio_html() -> str:
+    """Return the 100% offline, interactive FormaStudio HTML workspace (zero CDN)."""
+    return """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -473,15 +470,21 @@ resize();
 </body>
 </html>
 """
+def generate_standalone_studio_html(out_html: Path) -> Path:
+    """
+    Generates a 100% offline, interactive FormaStudio HTML workspace with live parametric
+    rebuilding, .formapatch.json generator, undo/redo history, and Z-up 3D viewport (zero CDN).
+    """
     out_html.parent.mkdir(parents=True, exist_ok=True)
-    out_html.write_text(html, encoding="utf-8")
+    out_html.write_text(_render_standalone_studio_html(), encoding="utf-8")
     return out_html
 
 
-def serve_studio(source_path: Path, entry: Optional[str] = None, port: int = 8765) -> None:
-    """Start a loopback-only (127.0.0.1) FormaStudio v1.2.0 HTTP API server."""
+def create_studio_server(source_path: Path, entry: Optional[str] = None, port: int = 8765) -> HTTPServer:
+    """Create a loopback-only (127.0.0.1) FormaStudio v1.2.0 HTTP API & UI server."""
     session = FormaStudioSession(source_path, entry=entry)
     max_body_bytes = 1024 * 1024  # 1 MiB request cap
+    ui_bytes = _render_standalone_studio_html().encode("utf-8")
 
     class Handler(BaseHTTPRequestHandler):
         def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
@@ -501,8 +504,9 @@ def serve_studio(source_path: Path, entry: Optional[str] = None, port: int = 876
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(ui_bytes)))
             self.end_headers()
-            self.wfile.write(b"<h1>FormaStudio v1.2.0 Loopback API Active</h1><p>GET /api/state | POST /api/patch | POST /api/undo | POST /api/redo</p>")
+            self.wfile.write(ui_bytes)
 
         def do_POST(self) -> None:
             try:
@@ -542,7 +546,12 @@ def serve_studio(source_path: Path, entry: Optional[str] = None, port: int = 876
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
-    server = HTTPServer(("127.0.0.1", port), Handler)
+    return HTTPServer(("127.0.0.1", port), Handler)
+
+
+def serve_studio(source_path: Path, entry: Optional[str] = None, port: int = 8765) -> None:
+    """Start a loopback-only (127.0.0.1) FormaStudio v1.2.0 HTTP API & UI server."""
+    server = create_studio_server(source_path, entry=entry, port=port)
     print(f"FormaStudio v1.2.0 listening on http://127.0.0.1:{port} (loopback only)")
     try:
         server.serve_forever()

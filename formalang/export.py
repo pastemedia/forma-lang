@@ -468,8 +468,19 @@ def _step_escape(text: str) -> str:
     return str(text).replace("'", "''").replace("\r", " ").replace("\n", " ")
 
 
-def export_step(report: EvaluationReport, out_path: Path) -> Path:
-    """Export evaluated solids as a faceted ISO-10303-21 STEP AP214 MANIFOLD_SOLID_BREP file (units: mm)."""
+def export_step(report: EvaluationReport, out_path: Path, prefer_occt: bool = False) -> Path:
+    """Export evaluated solids as a faceted ISO-10303-21 STEP AP214 MANIFOLD_SOLID_BREP file (units: mm).
+
+    When prefer_occt=True and Open CASCADE (OCP) is installed and supports all nodes in the FIR DAG,
+    delegates to occt_export_analytic_step for true analytic B-Rep output.
+    """
+    if prefer_occt:
+        from .brep_adapter import occt_export_analytic_step
+
+        occt_path = occt_export_analytic_step(report, out_path)
+        if occt_path is not None:
+            return occt_path
+
     meshes = collect_meshes(report.output)
     if not meshes:
         raise GeometryError("E3191", "Cannot export STEP: model has no geometry", operation="export_step")

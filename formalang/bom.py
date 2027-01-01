@@ -235,7 +235,8 @@ def check_assembly_interference(
     interfering: List[Dict[str, Any]] = []
     touching: List[Dict[str, Any]] = []
     min_clearance_m = math.inf
-    used_narrowphase = False
+    narrowphase_pairs = 0
+    fallback_pairs = 0
 
     for i in range(len(bounds)):
         name_a, min_a, max_a = bounds[i]
@@ -248,7 +249,7 @@ def check_assembly_interference(
                 ov_box_mm3 = float(overlap_m[0] * overlap_m[1] * overlap_m[2] * 1e9)
                 ma, mb = manifolds[i], manifolds[j]
                 if ma is not None and mb is not None:
-                    used_narrowphase = True
+                    narrowphase_pairs += 1
                     inter = ma ^ mb
                     inter_vol_mm3 = float(inter.volume() * 1e9) if not inter.is_empty() else 0.0
                     if inter_vol_mm3 <= vol_eps_mm3:
@@ -272,6 +273,7 @@ def check_assembly_interference(
                         }
                     )
                 else:
+                    fallback_pairs += 1
                     interfering.append(
                         {
                             "part_a": name_a,
@@ -283,10 +285,20 @@ def check_assembly_interference(
             elif abs(dist_m) <= tol_m:
                 touching.append({"part_a": name_a, "part_b": name_b, "clearance_mm": round(float(dist_m * 1000.0), 4)})
 
-    method = "narrowphase_manifold" if (has_manifold and (used_narrowphase or not interfering)) else "aabb_broadphase"
+    if fallback_pairs > 0 and narrowphase_pairs > 0:
+        method = "hybrid_manifold_aabb"
+    elif fallback_pairs > 0:
+        method = "aabb_broadphase"
+    elif has_manifold:
+        method = "narrowphase_manifold"
+    else:
+        method = "aabb_broadphase"
+
     return {
         "schema": "forma.interference/0.5",
         "check_method": method,
+        "aabb_fallback_pairs": fallback_pairs,
+        "narrowphase_pairs": narrowphase_pairs,
         "model_name": report.fir.model_name,
         "part_count": len(bounds),
         "pairs_checked": len(bounds) * (len(bounds) - 1) // 2,

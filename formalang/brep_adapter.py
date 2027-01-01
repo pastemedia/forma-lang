@@ -222,52 +222,122 @@ def compute_precision_metrology(report: EvaluationReport) -> Dict[str, Any]:
 
 
 def occt_export_analytic_step(report: EvaluationReport, out_path: Path) -> Optional[Path]:
-    """Export true analytic B-Rep STEP AP214 when Open CASCADE (OCP) is installed.
+    """Export true analytic B-Rep STEP AP214 by evaluating the FIR DAG when Open CASCADE (OCP) is installed.
 
-    Returns the written Path on success, or None if OCP is unavailable so callers can
-    fall back to the faceted AP214 mesh exporter.
+    Supports: box, cylinder, sphere, move, rotate, scale (uniform), union, difference, intersect, group.
+    Returns None cleanly if OCP is unavailable or if the model contains an unsupported node, so callers
+    can fall back honestly to the faceted AP214 mesh exporter instead of emitting partial geometry.
     """
     backend = detect_occt_backend()
     if not backend["available"] or backend["binding"] != "OCP":
         return None
     try:
         from OCP.BRep import BRep_Builder  # type: ignore
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse  # type: ignore
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # type: ignore
         from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere  # type: ignore
-        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # type: ignore
+        from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec  # type: ignore
         from OCP.IFSelect import IFSelect_RetDone  # type: ignore
         from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer  # type: ignore
         from OCP.TopoDS import TopoDS_Compound  # type: ignore
     except ImportError:
         return None
 
-    builder = BRep_Builder()
-    compound = TopoDS_Compound()
-    builder.MakeCompound(compound)
-    added = 0
-    for node in report.fir.nodes:
+    node_map = {n.stable_id: n for n in report.fir.nodes}
+    root_id = report.fir.output_id
+    if root_id not in node_map:
+        return None
+
+    cache: Dict[str, Any] = {}
+
+    def _eval(nid: str) -> Any:
+        if nid in cache:
+            return cache[nid]
+        node = node_map.get(nid)
+        if node is None:
+            return None
         op = node.operation_kind
         p = node.typed_parameters
+        ops = node.operand_ids
+
         if op == "box":
             x, y, z = float(p["x"]) * 1000.0, float(p["y"]) * 1000.0, float(p["z"]) * 1000.0
             shape = BRepPrimAPI_MakeBox(gp_Pnt(-x / 2, -y / 2, -z / 2), x, y, z).Shape()
-            builder.Add(compound, shape)
-            added += 1
         elif op == "cylinder":
             r, h = float(p["r"]) * 1000.0, float(p["h"]) * 1000.0
             ax = gp_Ax2(gp_Pnt(0.0, 0.0, -h / 2), gp_Dir(0.0, 0.0, 1.0))
             shape = BRepPrimAPI_MakeCylinder(ax, r, h).Shape()
-            builder.Add(compound, shape)
-            added += 1
         elif op == "sphere":
             r = float(p["r"]) * 1000.0
             shape = BRepPrimAPI_MakeSphere(r).Shape()
-            builder.Add(compound, shape)
-            added += 1
+        elif op == "move" and len(ops) == 1:
+            child = _eval(ops[0])
+            if child is None:
+                return None
+            dx, dy, dz = (float(v) * 1000.0 for v in p["delta"])
+            tr = gp_Trsf()
+            tr.SetTranslation(gp_Vec(dx, dy, dz))
+            shape = BRepBuilderAPI_Transform(child, tr, True).Shape()
+        elif op == "rotate" and len(ops) == 1:
+            child = _eval(ops[0])
+            if child is None:
+                return None
+            ax_v = [float(v) for v in p["axis"]]
+            ang = float(p["angle"])
+            tr = gp_Trsf()
+            tr.SetRotation(gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(ax_v[0], ax_v[1], ax_v[2])), ang)
+            shape = BRepBuilderAPI_Transform(child, tr, True).Shape()
+        elif op == "scale" and len(ops) == 1:
+            child = _eval(ops[0])
+            if child is None:
+                return None
+            f = p["factor"]
+            if isinstance(f, (list, tuple)):
+                if not (abs(f[0] - f[1]) < 1e-12 and abs(f[1] - f[2]) < 1e-12):
+                    return None
+                sf = float(f[0])
+            else:
+                sf = float(f)
+            if sf <= 0.0:
+                return None
+            tr = gp_Trsf()
+            tr.SetScale(gp_Pnt(0.0, 0.0, 0.0), sf)
+            shape = BRepBuilderAPI_Transform(child, tr, True).Shape()
+        elif op in ("union", "difference", "intersect") and len(ops) == 2:
+            sa, sb = _eval(ops[0]), _eval(ops[1])
+            if sa is None or sb is None:
+                return None
+            if op == "union":
+                algo = BRepAlgoAPI_Fuse(sa, sb)
+            elif op == "difference":
+                algo = BRepAlgoAPI_Cut(sa, sb)
+            else:
+                algo = BRepAlgoAPI_Common(sa, sb)
+            algo.Build()
+            if not algo.IsDone():
+                return None
+            shape = algo.Shape()
+        elif op == "group":
+            builder = BRep_Builder()
+            comp = TopoDS_Compound()
+            builder.MakeCompound(comp)
+            for cid in ops:
+                cs = _eval(cid)
+                if cs is None:
+                    return None
+                builder.Add(comp, cs)
+            shape = comp
+        else:
+            return None
 
-    if added == 0:
+        cache[nid] = shape
+        return shape
+
+    root_shape = _eval(root_id)
+    if root_shape is None:
         return None
     writer = STEPControl_Writer()
-    writer.Transfer(compound, STEPControl_AsIs)
+    writer.Transfer(root_shape, STEPControl_AsIs)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     status = writer.Write(str(out_path))
     if status != IFSelect_RetDone:

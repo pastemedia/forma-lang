@@ -33,3 +33,10 @@ Scalar/vector expressions bind with `let`; geometry (`Profile2D`, `Mesh`, `MeshS
 - **STEP AP214 (`.step`) & glTF 2.0 (`.glb`)**: Validated CAD and realtime delivery exporters (`forma validate`).
 - **BOM & Interference (`forma.bom/0.5`, `forma.interference/0.5`)**: Multi-material mass metrology and pairwise collision/clearance checks.
 - **LSP (`forma lsp`) & VS Code Extension**: Zero-dependency JSON-RPC 2.0 stdio server paired with `editors/vscode/formalang-vscode-1.0.0.vsix`.
+
+## 5. v1.2.0 Updates & Optional Backends
+- **CSG Backends (`FORMA_CSG_BACKEND=auto|manifold|omega_bsp`)**: Defaults to official `elalish/manifold` (`manifold3d` `Mesh64` with `face_id` slot preservation) when installed; falls back cleanly to the hardened C++17 `libomega_geometry.so` BSP kernel (`MAX_BSP_DEPTH = 128`, finite coordinate validation, polygon/triangle budgets).
+- **Interference Checking (`forma.interference/0.5`)**: Uses AABB broadphase followed by exact `Manifold` narrowphase intersection when available; reports `check_method` (`narrowphase_manifold`, `hybrid_manifold_aabb`, or `aabb_broadphase`), `narrowphase_pairs`, and `aabb_fallback_pairs`.
+- **STEP AP214 & Optional OCCT (`prefer_occt=True`)**: Default STEP export emits explicitly labeled faceted `MANIFOLD_SOLID_BREP` meshes; when `OCP` is installed and all FIR DAG nodes are supported (`box`, `cylinder`, `sphere`, `move`, `rotate`, `scale`, `union`, `difference`, `intersect`, `group`), `occt_export_analytic_step` emits analytic B-Rep solids.
+- **2D Drawings & MCP (`forma drawing`, `forma mcp`)**: ISO third-angle A3 SVG and 1:1 SI mm AutoCAD R12 DXF exporters plus sandboxed 8-tool JSON-RPC 2.0 MCP server (`allowed_roots`, `E5022`, `-32700` parse errors).
+

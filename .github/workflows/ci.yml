@@ -25,7 +25,13 @@ jobs:
           cd native/omega_geometry
           g++ -O3 -std=c++17 -shared -fPIC -Wall -Wextra omega_geometry.cpp -o libomega_geometry.so
 
-      - name: Run 80-test conformance suite
+      - name: Check native C++17 kernel with ASan/UBSan
+        run: |
+          cd native/omega_geometry
+          g++ -O1 -g -std=c++17 -shared -fPIC -Wall -Wextra -fsanitize=address,undefined omega_geometry.cpp -o /tmp/libomega_geometry_asan.so
+          rm -f /tmp/libomega_geometry_asan.so
+
+      - name: Run 85-test conformance suite
         run: python3 -m unittest tests/test_conformance.py -v
 
       - name: Verify CLI export, STEP, BOM, interference, metrology, and goal-seek gates

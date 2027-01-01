@@ -12,7 +12,11 @@ cd native/omega_geometry
 g++ -O3 -std=c++17 -shared -fPIC omega_geometry.cpp -o libomega_geometry.so
 cd ../..
 
-# 2. Run the 77-test conformance & property suite
+# 2. Optional: install official elalish/manifold CSG & narrowphase backend (f64 Mesh64)
+pip install ".[manifold]"
+# Override with FORMA_CSG_BACKEND=omega_bsp to force the built-in C++17 BSP fallback
+
+# 3. Run the 85-test conformance & property suite
 python3 -m unittest tests/test_conformance.py -v
 
 # 3. Export, validate, inspect BOM, interference, metrology, and AI goal-seeking

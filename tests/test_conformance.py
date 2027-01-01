@@ -1368,6 +1368,174 @@ model l_fit {
             if not met["brep_backend"]["available"]:
                 self.assertIsNone(occt_res)
 
+    def test_81_patch_overlap_and_nonfinite_rejection(self) -> None:
+        from formalang.diagnostics import ParseError, TypeAndSemaError
+        from formalang.patch import preview_patch, source_revision_id
+
+        src = (ROOT / "examples" / "table.forma").read_text(encoding="utf-8")
+        rev = source_revision_id(src)
+
+        overlap_patch = {
+            "schema": "forma.patch/0.1",
+            "base_revision": rev,
+            "operations": [
+                {"op": "set_parameter", "model": "table", "parameter": "width", "value": {"number": 1300, "unit": "mm"}},
+                {"op": "set_parameter", "model": "table", "parameter": "width", "value": {"number": 1400, "unit": "mm"}},
+            ],
+        }
+        with self.assertRaises(TypeAndSemaError) as ctx_ov:
+            preview_patch(src, overlap_patch, filename="table.forma")
+        self.assertEqual(ctx_ov.exception.diagnostic.code, "E2104")
+
+        nan_patch = {
+            "schema": "forma.patch/0.1",
+            "base_revision": rev,
+            "operations": [
+                {"op": "set_parameter", "model": "table", "parameter": "width", "value": {"number": float("nan"), "unit": "mm"}},
+            ],
+        }
+        with self.assertRaises(ParseError) as ctx_nan:
+            preview_patch(src, nan_patch, filename="table.forma")
+        self.assertEqual(ctx_nan.exception.diagnostic.code, "E1050")
+
+    def test_82_mcp_parse_error_and_symlink_rejection(self) -> None:
+        import io
+        from formalang.mcp_server import FormaMCPServer
+
+        inp = io.StringIO("{not valid json\n")
+        out = io.StringIO()
+        srv = FormaMCPServer(allowed_roots=[ROOT])
+        srv.serve_stdio(inp=inp, out=out)
+        resp = json.loads(out.getvalue().strip())
+        self.assertEqual(resp["error"]["code"], -32700)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            link_p = td_p / "link.forma"
+            link_p.symlink_to(ROOT / "examples" / "table.forma")
+            srv_td = FormaMCPServer(allowed_roots=[td_p])
+            r_sym = srv_td.handle_message({
+                "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                "params": {"name": "forma_inspect", "arguments": {"file": str(link_p)}},
+            })
+            self.assertTrue(r_sym["result"]["isError"])
+            self.assertIn("E5022", r_sym["result"]["content"][0]["text"])
+
+    def test_83_studio_post_validation_and_ui_serving(self) -> None:
+        import http.client
+        import threading
+        from formalang.studio import create_studio_server
+
+        with tempfile.TemporaryDirectory() as td:
+            fp = Path(td) / "table.forma"
+            fp.write_text((ROOT / "examples" / "table.forma").read_text(encoding="utf-8"), encoding="utf-8")
+            srv = create_studio_server(fp, port=0)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                # GET / serves real interactive Studio HTML (not a stub)
+                conn.request("GET", "/")
+                r_ui = conn.getresponse()
+                body_ui = r_ui.read().decode("utf-8")
+                self.assertEqual(r_ui.status, 200)
+                self.assertIn("<!DOCTYPE html>", body_ui)
+                self.assertIn("canvas", body_ui)
+
+                # Malformed JSON -> 400
+                conn.request("POST", "/api/patch", body=b"{bad json", headers={"Content-Type": "application/json"})
+                r_bad = conn.getresponse()
+                r_bad.read()
+                self.assertEqual(r_bad.status, 400)
+
+                # Missing required fields -> 400
+                conn.request("POST", "/api/patch", body=b'{"parameter":"width"}', headers={"Content-Type": "application/json"})
+                r_miss = conn.getresponse()
+                r_miss.read()
+                self.assertEqual(r_miss.status, 400)
+
+                # Oversized Content-Length -> 413
+                conn.request("POST", "/api/patch", body=b"", headers={"Content-Length": str(2 * 1024 * 1024)})
+                r_big = conn.getresponse()
+                r_big.read()
+                self.assertEqual(r_big.status, 413)
+                conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_84_metrology_open_and_inward_mesh_warnings(self) -> None:
+        from formalang.brep_adapter import compute_mesh_mass_properties
+        from formalang.geometry import make_box
+
+        box = make_box(1.0, 1.0, 1.0)
+        # Flip winding to inward-facing
+        inward = type(box)(
+            vertices=box.vertices.copy(),
+            indices=box.indices[:, [0, 2, 1]].copy(),
+            face_slots=box.face_slots.copy(),
+            slot_names=list(box.slot_names),
+            representation="MeshSolid",
+        )
+        mp_in = compute_mesh_mass_properties(inward, 1000.0)
+        self.assertFalse(mp_in["valid_solid"])
+        self.assertTrue(any("negative" in w.lower() for w in mp_in["warnings"]))
+
+        # Drop one face -> open mesh
+        open_mesh = type(box)(
+            vertices=box.vertices.copy(),
+            indices=box.indices[:-1].copy(),
+            face_slots=box.face_slots[:-1].copy(),
+            slot_names=list(box.slot_names),
+            representation="Mesh",
+        )
+        mp_open = compute_mesh_mass_properties(open_mesh, 1000.0)
+        self.assertFalse(mp_open["valid_solid"])
+        self.assertTrue(any("watertight" in w.lower() for w in mp_open["warnings"]))
+
+    def test_85_native_cpp_nonfinite_and_budget_errors(self) -> None:
+        import ctypes
+        from formalang.geometry import _NATIVE_LIB, make_box
+
+        self.assertIsNotNone(_NATIVE_LIB)
+        a = make_box(1.0, 1.0, 1.0)
+        va = np.ascontiguousarray(a.vertices, dtype=np.float64)
+        ia = np.ascontiguousarray(a.indices, dtype=np.uint32)
+        sa = np.ascontiguousarray(a.face_slots, dtype=np.int32)
+
+        # NaN vertex coordinate -> status -2
+        va_nan = va.copy()
+        va_nan[0, 0] = float("nan")
+        ptr_nan = _NATIVE_LIB.omega_csg_op(
+            va_nan.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), va_nan.shape[0],
+            ia.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)), ia.shape[0],
+            sa.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+            va.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), va.shape[0],
+            ia.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)), ia.shape[0],
+            sa.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+            0, 10000,
+        )
+        try:
+            self.assertEqual(ptr_nan.contents.status, -2)
+        finally:
+            _NATIVE_LIB.omega_mesh_free(ptr_nan)
+
+        # Tiny max_triangles budget -> status -3
+        ptr_bud = _NATIVE_LIB.omega_csg_op(
+            va.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), va.shape[0],
+            ia.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)), ia.shape[0],
+            sa.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+            va.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), va.shape[0],
+            ia.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)), ia.shape[0],
+            sa.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+            0, 2,
+        )
+        try:
+            self.assertEqual(ptr_bud.contents.status, -3)
+        finally:
+            _NATIVE_LIB.omega_mesh_free(ptr_bud)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
