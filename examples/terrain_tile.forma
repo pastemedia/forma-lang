@@ -1,0 +1,12 @@
+@version 0.2;
+// Deterministic seeded procedural terrain tile + simplified LOD variant
+model terrain_tile {
+  param size: length = 10m;
+  param relief: length = 2.4m;
+  param seed: int = 42;
+
+  shape tile = heightfield(size, size, relief, 24, 24, seed);
+  shape textured = uv_unwrap(tile, 2m);
+  slot textured = "terrain";
+  output textured;
+}

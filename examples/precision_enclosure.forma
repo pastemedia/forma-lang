@@ -1,0 +1,40 @@
+@version 0.4;
+
+// Precision electronics enclosure demonstrating v0.4 rounded_rect profiles,
+// parametric cavity subtraction, port cutout, and assembly sockets.
+model precision_enclosure {
+  param width: length = 120mm;
+  param depth: length = 80mm;
+  param height: length = 36mm;
+  param corner_r: length = 8mm;
+  param wall: length = 3mm;
+  param port_w: length = 14mm;
+  param port_h: length = 8mm;
+
+  require width > 40mm;
+  require depth > 30mm;
+  require height > 12mm;
+  require corner_r > 0mm;
+  require wall >= 1.5mm;
+
+  shape outer_prof = rounded_rect(width, depth, corner_r, 8);
+  shape inner_prof = rounded_rect(width - 2 * wall, depth - 2 * wall, corner_r - wall, 8);
+
+  shape outer_body = extrude(outer_prof, height);
+  shape cavity = move(extrude(inner_prof, height), (0mm, 0mm, wall));
+  shape usb_port = move(
+    box(port_w, wall * 4, port_h),
+    (0mm, -depth / 2, wall + port_h / 2 + 4mm)
+  );
+
+  shape hollowed = difference(outer_body, cavity);
+  shape body = uv_unwrap(difference(hollowed, usb_port), 100mm);
+
+  slot body = "anodized_alu";
+
+  socket pcb_mount = (0mm, 0mm, wall);
+  socket usb_port_center = (0mm, -depth / 2, wall + port_h / 2 + 4mm);
+  socket lid_seat = (0mm, 0mm, height);
+
+  output body;
+}

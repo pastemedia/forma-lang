@@ -1,0 +1,31 @@
+@version 1.1;
+
+// FormaLang Standard Library: Parametric Structural Gusset Bracket
+model gusset_bracket {
+  param arm_len: length = 50mm;
+  param width: length = 24mm;
+  param thickness: length = 5mm;
+  param hole_r: length = 3.5mm;
+
+  require arm_len > 20mm;
+  require width > hole_r * 3;
+  require thickness >= 2mm;
+
+  shape prof = polygon([
+    (0mm, 0mm),
+    (arm_len, 0mm),
+    (arm_len, thickness),
+    (thickness, thickness),
+    (thickness, arm_len),
+    (0mm, arm_len)
+  ]);
+  shape raw_l = extrude(prof, width);
+  shape hole_h = move(cylinder(hole_r, thickness * 3, 24), (arm_len * 0.7, thickness / 2, width / 2));
+  shape hole_h_rot = rotate(hole_h, (1, 0, 0), 90deg);
+  shape bracket = difference(raw_l, hole_h_rot);
+  slot bracket = "anodized_alu";
+
+  socket mount_origin = (0mm, 0mm, 0mm);
+
+  output bracket;
+}

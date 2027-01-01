@@ -1,0 +1,47 @@
+name: FormaLang CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install runtime dependencies
+        run: python3 -m pip install --upgrade pip numpy
+
+      - name: Build native C++17 Omega Geometry kernel
+        run: |
+          cd native/omega_geometry
+          g++ -O3 -std=c++17 -shared -fPIC -Wall -Wextra omega_geometry.cpp -o libomega_geometry.so
+
+      - name: Run 77-test conformance suite
+        run: python3 -m unittest tests/test_conformance.py -v
+
+      - name: Verify CLI export, STEP, BOM, interference, metrology, and goal-seek gates
+        run: |
+          mkdir -p build
+          python3 -m formalang export examples/modular_enclosure_assembly.forma --format glb --out build/modular.glb
+          python3 -m formalang validate build/modular.glb --json
+          python3 -m formalang export examples/modular_enclosure_assembly.forma --format step --out build/modular.step
+          python3 -m formalang validate build/modular.step --json
+          python3 -m formalang bom examples/modular_enclosure_assembly.forma --format csv --out build/modular_bom.csv
+          python3 -m formalang check-interference examples/modular_enclosure_assembly.forma --json
+          python3 -m formalang metrology examples/modular_enclosure_assembly.forma --json
+          python3 -m formalang solve-param examples/modular_enclosure_assembly.forma --param base_h --metric mass_g --target 350 --min 15 --max 80 --json
+
+      - name: Build VS Code .vsix extension
+        run: python3 editors/vscode/build_vsix.py
+
+      - name: Run performance benchmarks
+        run: python3 benchmarks/run_benchmarks.py

@@ -1,0 +1,33 @@
+@version 1.1;
+
+import "stdlib/gears.forma" as gears;
+import "stdlib/fasteners.forma" as fasteners;
+
+// Parametric gearbox subassembly importing stdlib spur_gear and washer components,
+// aligned at exact non-interfering center distance via align_socket.
+model gearbox_subassembly {
+  param r_pinion: length = 18mm;
+  param r_driven: length = 30mm;
+  param gear_t: length = 8mm;
+  param clearance: length = 6mm;
+
+  require r_pinion >= 12mm;
+  require r_driven >= r_pinion;
+
+  shape pinion = gears.spur_gear(pitch_r = r_pinion, thickness = gear_t, teeth = 10, bore_r = 4mm);
+  shape driven_raw = gears.spur_gear(pitch_r = r_driven, thickness = gear_t, teeth = 16, bore_r = 6mm);
+  shape driven = align_socket(driven_raw, (0mm, 0mm, 0mm), (r_pinion + r_driven + clearance, 0mm, 0mm));
+
+  shape w_pinion_raw = fasteners.washer(outer_r = 8mm, inner_r = 4.2mm, thickness = 1.6mm);
+  shape w_pinion = align_socket(w_pinion_raw, (0mm, 0mm, 0mm), (0mm, 0mm, gear_t / 2));
+
+  shape w_driven_raw = fasteners.washer(outer_r = 10mm, inner_r = 6.2mm, thickness = 1.6mm);
+  shape w_driven = align_socket(w_driven_raw, (0mm, 0mm, 0mm), (r_pinion + r_driven + clearance, 0mm, gear_t / 2));
+
+  shape subassembly = group([pinion, driven, w_pinion, w_driven]);
+
+  socket input_shaft = (0mm, 0mm, 0mm);
+  socket output_shaft = (r_pinion + r_driven + clearance, 0mm, 0mm);
+
+  output subassembly;
+}

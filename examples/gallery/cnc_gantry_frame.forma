@@ -1,0 +1,43 @@
+@version 1.2;
+
+import "stdlib/extrusions.forma" as extrusions;
+import "stdlib/brackets.forma" as brackets;
+
+// Parametric 2020 T-slot aluminum CNC gantry portal frame using stdlib components.
+model cnc_gantry_frame {
+  param span: length = 360mm;
+  param height: length = 260mm;
+
+  require span >= 160mm;
+  require height >= 120mm;
+
+  shape left_post = align_socket(
+    extrusions.tslot_2020(length = height),
+    (0mm, 0mm, 0mm),
+    (-span / 2, 0mm, 0mm)
+  );
+  shape right_post = align_socket(
+    extrusions.tslot_2020(length = height),
+    (0mm, 0mm, 0mm),
+    (span / 2, 0mm, 0mm)
+  );
+  shape top_beam_raw = rotate(extrusions.tslot_2020(length = span + 20mm), (0, 1, 0), 90deg);
+  shape top_beam = align_socket(
+    top_beam_raw,
+    ((span + 20mm) / 2, 0mm, 0mm),
+    (0mm, 0mm, height + 10mm)
+  );
+
+  shape gusset_l = align_socket(
+    rotate(brackets.gusset_bracket(arm_len = 40mm, width = 20mm, thickness = 4mm, hole_r = 2.6mm), (1, 0, 0), 90deg),
+    (0mm, 0mm, 0mm),
+    (-span / 2 + 10mm, 10mm, height)
+  );
+
+  shape gantry = group([left_post, right_post, top_beam, gusset_l]);
+
+  socket work_origin = (0mm, 0mm, 0mm);
+  socket spindle_rail = (0mm, 0mm, height + 10mm);
+
+  output gantry;
+}

@@ -1,0 +1,21 @@
+@version 0.1;
+// Section 4.3 Boolean mounting plate example
+model mounting_plate {
+  param width: length = 80mm;
+  param depth: length = 60mm;
+  param thick: length = 10mm;
+  param radius: length = 4mm;
+  require thick > 0mm;
+  require radius > 0mm;
+  require width > 40mm + 2 * radius;
+  require depth > 2 * radius;
+
+  shape plate = box(width, depth, thick);
+  shape drill = cylinder(radius, thick + 2mm, 64);
+  shape left = move(drill, (-20mm, 0mm, 0mm));
+  shape right = move(drill, (20mm, 0mm, 0mm));
+  shape part = difference(difference(plate, left), right);
+
+  slot part = "steel";
+  output part;
+}

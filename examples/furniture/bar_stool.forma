@@ -1,0 +1,55 @@
+@version 1.2;
+
+// Lathe-turned walnut bar stool with radial splayed steel legs and brushed brass footrest ring.
+model bar_stool {
+  param seat_r: length = 175mm;
+  param seat_h: length = 750mm;
+  param foot_ring_z: length = 270mm;
+  param leg_count: int = 4;
+
+  require seat_r >= 130mm;
+  require seat_h >= 600mm;
+  require leg_count >= 3;
+
+  let seat_t = 38mm;
+  let base_z = seat_h - seat_t;
+
+  // Lathe-turned walnut contoured seat (revolve + UV unwrap)
+  shape seat_prof = polygon([
+    (0mm, 0mm),
+    (seat_r * 0.86, 0mm),
+    (seat_r, 12mm),
+    (seat_r, seat_t - 8mm),
+    (seat_r * 0.92, seat_t),
+    (seat_r * 0.55, seat_t - 5mm),
+    (0mm, seat_t - 7mm)
+  ]);
+  shape seat = move(uv_unwrap(revolve(seat_prof, 360deg, 32), 200mm), (0mm, 0mm, base_z));
+
+  // Central under-seat steel mounting hub
+  shape hub = move(cylinder(72mm, 24mm, 24), (0mm, 0mm, base_z - 12mm));
+
+  // Splayed tubular steel legs via radial_array
+  shape leg_raw = move(
+    rotate(cylinder(13mm, base_z + 18mm, 16), (0, 1, 0), 8deg),
+    (seat_r * 0.72, 0mm, base_z / 2)
+  );
+  shape legs = radial_array(leg_raw, leg_count, (0, 0, 1), 360deg);
+
+  // Brushed brass circular footrest ring via CSG difference
+  shape ring_outer = cylinder(seat_r * 0.95, 18mm, 32);
+  shape ring_inner = cylinder(seat_r * 0.84, 36mm, 32);
+  shape foot_ring = move(difference(ring_outer, ring_inner), (0mm, 0mm, foot_ring_z));
+
+  slot seat = "walnut";
+  slot hub = "steel";
+  slot leg_raw = "steel";
+  slot foot_ring = "brass";
+
+  shape stool = group([seat, hub, legs, foot_ring]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket seat_top = (0mm, 0mm, seat_h);
+
+  output stool;
+}

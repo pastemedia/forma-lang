@@ -1,0 +1,19 @@
+@version 0.3;
+// Parametric twisted, tapered, subdivided architectural column / vase
+model sculpted_vase {
+  param base_w: length = 80mm;
+  param height: length = 220mm;
+  param twist_angle: angle = 90deg;
+  param top_scale: scalar = 0.65;
+
+  shape raw = move(box(base_w, base_w, height), (0mm, 0mm, height / 2));
+  shape fine = subdivide(raw, 2);
+  shape tapered = taper(fine, top_scale);
+  shape twisted = twist(tapered, twist_angle);
+  shape unwrapped = uv_unwrap(twisted, 100mm);
+
+  slot unwrapped = "brass";
+  socket base = (0mm, 0mm, 0mm);
+  socket crown = (0mm, 0mm, height);
+  output unwrapped;
+}

@@ -1,0 +1,31 @@
+@version 1.1;
+
+// FormaLang Standard Library: Parametric Spur Gear
+model spur_gear {
+  param pitch_r: length = 24mm;
+  param tooth_h: length = 4mm;
+  param tooth_w: length = 3.5mm;
+  param thickness: length = 8mm;
+  param bore_r: length = 5mm;
+  param teeth: int = 12;
+
+  require pitch_r > bore_r + 4mm;
+  require thickness > 1mm;
+  require teeth >= 6;
+
+  shape hub = cylinder(pitch_r - tooth_h / 2, thickness, 32);
+  shape bore = cylinder(bore_r, thickness * 2, 24);
+  shape body = difference(hub, bore);
+
+  shape single_tooth = move(box(tooth_h * 1.2, tooth_w, thickness), (pitch_r - tooth_h * 0.1, 0mm, 0mm));
+  shape tooth_ring = radial_array(single_tooth, teeth, (0, 0, 1), 360deg);
+
+  shape gear_asm = group([body, tooth_ring]);
+  slot body = "steel";
+  slot single_tooth = "steel";
+
+  socket shaft_center = (0mm, 0mm, 0mm);
+  socket top_face = (0mm, 0mm, thickness / 2);
+
+  output gear_asm;
+}

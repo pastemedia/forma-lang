@@ -1,0 +1,30 @@
+@version 0.1;
+// Extruded 2D L-profile bracket with Boolean mounting hole
+model l_bracket {
+  param arm_x: length = 60mm;
+  param arm_y: length = 50mm;
+  param thick: length = 8mm;
+  param depth: length = 30mm;
+  param hole_r: length = 5mm;
+
+  require arm_x > thick + 2 * hole_r;
+  require arm_y > thick + 2 * hole_r;
+
+  shape prof = polygon([
+    (0mm, 0mm),
+    (arm_x, 0mm),
+    (arm_x, thick),
+    (thick, thick),
+    (thick, arm_y),
+    (0mm, arm_y)
+  ]);
+  shape body = extrude(prof, depth);
+  shape hole = move(
+    rotate(cylinder(hole_r, thick + 4mm, 32), (1, 0, 0), 90deg),
+    (arm_x * 0.65, thick / 2, depth / 2)
+  );
+  shape bracket = difference(body, hole);
+
+  slot bracket = "aluminum";
+  output bracket;
+}

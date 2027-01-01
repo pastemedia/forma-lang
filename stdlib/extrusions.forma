@@ -1,0 +1,28 @@
+@version 1.2;
+
+// FormaLang Standard Library: Parametric 2020 Aluminum T-Slot Extrusion
+model tslot_2020 {
+  param length: length = 200mm;
+
+  require length >= 10mm;
+
+  // 20x20 mm symmetric T-slot cross-section profile (4 non-intersecting T-slots)
+  shape profile = polygon([
+    (-10mm, -10mm), (-3mm, -10mm), (-3mm, -8mm), (-5mm, -8mm), (-5mm, -6mm),
+    (5mm, -6mm), (5mm, -8mm), (3mm, -8mm), (3mm, -10mm), (10mm, -10mm),
+    (10mm, -3mm), (8mm, -3mm), (8mm, -5mm), (6mm, -5mm), (6mm, 5mm),
+    (8mm, 5mm), (8mm, 3mm), (10mm, 3mm), (10mm, 10mm),
+    (3mm, 10mm), (3mm, 8mm), (5mm, 8mm), (5mm, 6mm),
+    (-5mm, 6mm), (-5mm, 8mm), (-3mm, 8mm), (-3mm, 10mm), (-10mm, 10mm),
+    (-10mm, 3mm), (-8mm, 3mm), (-8mm, 5mm), (-6mm, 5mm), (-6mm, -5mm),
+    (-8mm, -5mm), (-8mm, -3mm), (-10mm, -3mm)
+  ]);
+
+  shape beam = extrude(profile, length);
+  slot beam = "anodized_alu";
+
+  socket end_a = (0mm, 0mm, 0mm);
+  socket end_b = (0mm, 0mm, length);
+
+  output beam;
+}

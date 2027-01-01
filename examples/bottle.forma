@@ -1,0 +1,30 @@
+@version 0.2;
+// Parametric revolved glass bottle with UV unwrapping and cap socket
+model bottle {
+  param body_r: length = 36mm;
+  param neck_r: length = 14mm;
+  param body_h: length = 140mm;
+  param shoulder_h: length = 45mm;
+  param neck_h: length = 40mm;
+  param segments: int = 48;
+
+  require body_r > neck_r;
+  require body_h > 20mm;
+
+  let total_h = body_h + shoulder_h + neck_h;
+  shape prof = polygon([
+    (0mm, 0mm),
+    (body_r, 0mm),
+    (body_r, body_h),
+    (neck_r, body_h + shoulder_h),
+    (neck_r, total_h),
+    (0mm, total_h)
+  ]);
+  shape solid_bottle = revolve(prof, 360deg, segments);
+  shape textured_bottle = uv_unwrap(solid_bottle, 100mm);
+
+  slot textured_bottle = "glass";
+  socket base_center = (0mm, 0mm, 0mm);
+  socket cap_mount = (0mm, 0mm, total_h);
+  output textured_bottle;
+}

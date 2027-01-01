@@ -1,0 +1,32 @@
+@version 0.2;
+// Parametric mechanical pipe flange with radial bolt array and bore
+model pipe_flange {
+  param outer_r: length = 75mm;
+  param hub_r: length = 42mm;
+  param bore_r: length = 26mm;
+  param flange_t: length = 14mm;
+  param hub_h: length = 22mm;
+  param bolt_r: length = 5.5mm;
+  param bolt_circle_r: length = 58mm;
+  param bolt_count: int = 6;
+
+  require outer_r > bolt_circle_r + bolt_r;
+  require hub_r > bore_r;
+
+  shape disc = move(cylinder(outer_r, flange_t, 64), (0mm, 0mm, flange_t / 2));
+  shape hub = move(cylinder(hub_r, hub_h, 48), (0mm, 0mm, flange_t + hub_h / 2));
+  shape body = union(disc, hub);
+  shape bore = move(cylinder(bore_r, flange_t + hub_h + 6mm, 48), (0mm, 0mm, (flange_t + hub_h) / 2));
+  shape flanged_pipe = difference(body, bore);
+
+  // Decorative bolt heads arranged via radial_array
+  shape bolt_head = move(cylinder(bolt_r, 8mm, 6), (bolt_circle_r, 0mm, flange_t + 4mm));
+  shape bolts = radial_array(bolt_head, bolt_count, (0, 0, 1), 360deg);
+
+  shape assembly = group([flanged_pipe, bolts]);
+  slot flanged_pipe = "steel";
+  slot bolt_head = "brass";
+  socket pipe_inlet = (0mm, 0mm, 0mm);
+  socket pipe_outlet = (0mm, 0mm, flange_t + hub_h);
+  output assembly;
+}

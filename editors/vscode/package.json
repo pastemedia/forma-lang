@@ -1,0 +1,65 @@
+{
+  "name": "formalang-vscode",
+  "displayName": "FormaLang (Parametric 3D)",
+  "description": "Syntax highlighting, LSP diagnostics/hover/completion/formatting, and FormaStudio commands for FormaLang (.forma).",
+  "version": "1.2.0",
+  "publisher": "omega-geometry",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
+  "activationEvents": [
+    "onLanguage:formalang"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "formalang",
+        "aliases": ["FormaLang", "forma"],
+        "extensions": [".forma"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "formalang",
+        "scopeName": "source.formalang",
+        "path": "./syntaxes/formalang.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "formalang.check",
+        "title": "FormaLang: Check Current Model"
+      },
+      {
+        "command": "formalang.exportGlb",
+        "title": "FormaLang: Export glTF 2.0 (.glb)"
+      },
+      {
+        "command": "formalang.exportStep",
+        "title": "FormaLang: Export STEP AP214 (.step)"
+      },
+      {
+        "command": "formalang.openStudio",
+        "title": "FormaLang: Launch FormaStudio"
+      }
+    ],
+    "configuration": {
+      "title": "FormaLang",
+      "properties": {
+        "formalang.pythonPath": {
+          "type": "string",
+          "default": "python3",
+          "description": "Python interpreter used to run `python3 -m formalang lsp`."
+        }
+      }
+    }
+  }
+}

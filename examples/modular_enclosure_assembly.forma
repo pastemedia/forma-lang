@@ -1,0 +1,45 @@
+@version 0.5;
+
+// Modular multi-material enclosure assembly using v0.5 align_socket mating,
+// rounded_rect profiles, CSG cavity, and zero-interference lid & standoffs.
+model modular_enclosure_assembly {
+  param width: length = 120mm;
+  param depth: length = 80mm;
+  param base_h: length = 30mm;
+  param lid_h: length = 6mm;
+  param corner_r: length = 8mm;
+  param wall: length = 3mm;
+  param standoff_h: length = 8mm;
+
+  require width > 50mm;
+  require depth > 40mm;
+  require base_h > 12mm;
+  require lid_h >= 3mm;
+
+  // Base housing (anodized aluminum)
+  shape outer_p = rounded_rect(width, depth, corner_r, 8);
+  shape inner_p = rounded_rect(width - 2 * wall, depth - 2 * wall, corner_r - wall, 8);
+  shape base_outer = extrude(outer_p, base_h);
+  shape base_cav = move(extrude(inner_p, base_h), (0mm, 0mm, wall));
+  shape base_housing = difference(base_outer, base_cav);
+  slot base_housing = "anodized_alu";
+
+  // Top lid (ABS), aligned directly to base's top rim via align_socket
+  shape lid_raw = extrude(outer_p, lid_h);
+  shape top_lid = align_socket(lid_raw, (0mm, 0mm, 0mm), (0mm, 0mm, base_h));
+  slot top_lid = "abs";
+
+  // Two stainless mounting rails placed cleanly beneath the base (no overlap)
+  shape foot_raw = box(12mm, depth - 20mm, standoff_h);
+  shape foot_left = align_socket(foot_raw, (0mm, 0mm, standoff_h / 2), (-width / 2 + 16mm, 0mm, 0mm));
+  shape foot_right = align_socket(foot_raw, (0mm, 0mm, standoff_h / 2), (width / 2 - 16mm, 0mm, 0mm));
+  slot foot_left = "stainless";
+  slot foot_right = "stainless";
+
+  shape assembly = group([base_housing, top_lid, foot_left, foot_right]);
+
+  socket lid_seat = (0mm, 0mm, base_h);
+  socket base_origin = (0mm, 0mm, 0mm);
+
+  output assembly;
+}

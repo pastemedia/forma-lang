@@ -1,0 +1,48 @@
+@version 1.2;
+
+// Parametric X-frame quadcopter chassis with radial motor arms and flight-controller sockets.
+model quadcopter_frame {
+  param arm_len: length = 110mm;
+  param arm_w: length = 14mm;
+  param plate_t: length = 4mm;
+  param hub_w: length = 54mm;
+  param hub_d: length = 72mm;
+  param motor_r: length = 13mm;
+  param shaft_r: length = 4mm;
+
+  require arm_len >= 60mm;
+  require plate_t >= 2mm;
+
+  shape hub_prof = rounded_rect(hub_w, hub_d, 8mm, 6);
+  shape hub_plate = extrude(hub_prof, plate_t);
+
+  // Single arm extending along +X, rotated 45deg, then radially arrayed 4x
+  shape arm_beam = move(box(arm_len, arm_w, plate_t), (arm_len / 2, 0mm, plate_t / 2));
+  shape motor_pad = move(
+    difference(cylinder(motor_r, plate_t, 24), cylinder(shaft_r, plate_t * 2, 16)),
+    (arm_len, 0mm, plate_t / 2)
+  );
+  shape single_arm = rotate(union(arm_beam, motor_pad), (0, 0, 1), 45deg);
+  shape arms = radial_array(single_arm, 4, (0, 0, 1), 360deg);
+
+  // Four aluminum standoffs for top deck
+  shape standoff_raw = cylinder(2.5mm, 24mm, 12);
+  shape s1 = align_socket(standoff_raw, (0mm, 0mm, -12mm), (-18mm, -22mm, plate_t));
+  shape s2 = align_socket(standoff_raw, (0mm, 0mm, -12mm), (18mm, -22mm, plate_t));
+  shape s3 = align_socket(standoff_raw, (0mm, 0mm, -12mm), (-18mm, 22mm, plate_t));
+  shape s4 = align_socket(standoff_raw, (0mm, 0mm, -12mm), (18mm, 22mm, plate_t));
+
+  slot hub_plate = "abs";
+  slot single_arm = "abs";
+  slot s1 = "anodized_alu";
+  slot s2 = "anodized_alu";
+  slot s3 = "anodized_alu";
+  slot s4 = "anodized_alu";
+
+  shape frame = group([hub_plate, arms, s1, s2, s3, s4]);
+
+  socket fc_mount = (0mm, 0mm, plate_t);
+  socket top_deck_plane = (0mm, 0mm, plate_t + 24mm);
+
+  output frame;
+}

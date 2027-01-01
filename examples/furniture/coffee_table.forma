@@ -1,0 +1,64 @@
+@version 1.2;
+
+// Two-tier tempered glass, brushed brass, and slatted walnut coffee table.
+model coffee_table {
+  param length: length = 1150mm;
+  param width: length = 620mm;
+  param height: length = 420mm;
+  param glass_t: length = 12mm;
+  param shelf_z: length = 145mm;
+  param slat_count: int = 7;
+
+  require length >= 700mm;
+  require width >= 400mm;
+  require slat_count >= 3;
+
+  let leg_h = height - glass_t;
+  let lx = length / 2 - 75mm;
+  let ly = width / 2 - 65mm;
+  let slat_pitch = (width - 170mm) / (slat_count - 1);
+
+  // Rounded tempered glass tabletop
+  shape top_prof = rounded_rect(length, width, 45mm, 8);
+  shape glass_top = move(extrude(top_prof, glass_t), (0mm, 0mm, leg_h));
+
+  // Four cylindrical brass legs + top mounting pucks
+  shape leg_raw = cylinder(15mm, leg_h, 20);
+  shape leg_fl = move(leg_raw, (-lx, -ly, leg_h / 2));
+  shape leg_fr = move(leg_raw, ( lx, -ly, leg_h / 2));
+  shape leg_bl = move(leg_raw, (-lx,  ly, leg_h / 2));
+  shape leg_br = move(leg_raw, ( lx,  ly, leg_h / 2));
+
+  // Brass lower perimeter rails
+  shape rail_f = move(box(2 * lx - 30mm, 18mm, 18mm), (0mm, -ly, shelf_z));
+  shape rail_b = move(box(2 * lx - 30mm, 18mm, 18mm), (0mm,  ly, shelf_z));
+  shape rail_l = move(box(18mm, 2 * ly - 30mm, 18mm), (-lx, 0mm, shelf_z));
+  shape rail_r = move(box(18mm, 2 * ly - 30mm, 18mm), ( lx, 0mm, shelf_z));
+
+  // Lower walnut slatted storage shelf
+  shape slat0 = move(box(2 * lx - 34mm, 44mm, 18mm), (0mm, -(width - 170mm) / 2, shelf_z + 18mm));
+  shape slats = linear_array(slat0, slat_count, (0mm, slat_pitch, 0mm));
+
+  slot glass_top = "glass";
+  slot leg_fl = "brass";
+  slot leg_fr = "brass";
+  slot leg_bl = "brass";
+  slot leg_br = "brass";
+  slot rail_f = "brass";
+  slot rail_b = "brass";
+  slot rail_l = "brass";
+  slot rail_r = "brass";
+  slot slat0 = "walnut";
+
+  shape table = group([
+    glass_top,
+    leg_fl, leg_fr, leg_bl, leg_br,
+    rail_f, rail_b, rail_l, rail_r,
+    slats
+  ]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket tabletop_center = (0mm, 0mm, height);
+
+  output table;
+}

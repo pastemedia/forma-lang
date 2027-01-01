@@ -1,0 +1,27 @@
+@version 0.2;
+// Reusable component library (.forma) for parametric furniture parts
+model beveled_panel {
+  param width: length = 600mm;
+  param depth: length = 400mm;
+  param thick: length = 25mm;
+  param chamfer: length = 3mm;
+
+  shape raw = box(width, depth, thick);
+  shape panel = bevel(raw, chamfer);
+  slot panel = "oak";
+  output panel;
+}
+
+model tapered_leg {
+  param height: length = 700mm;
+  param top_w: length = 55mm;
+  param bot_w: length = 32mm;
+
+  let ht = top_w / 2;
+  let hb = bot_w / 2;
+  shape bot_prof = polygon([(-hb, -hb), (hb, -hb), (hb, hb), (-hb, hb)]);
+  shape top_prof = polygon([(-ht, -ht), (ht, -ht), (ht, ht), (-ht, ht)]);
+  shape leg = loft([bot_prof, top_prof], [0mm, height]);
+  slot leg = "wood";
+  output leg;
+}

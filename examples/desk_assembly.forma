@@ -1,0 +1,29 @@
+@version 0.2;
+import "furniture_lib.forma" as furn;
+
+// Cross-file component instantiation with named arguments + mirror symmetry
+model designer_desk {
+  param width: length = 1400mm;
+  param depth: length = 700mm;
+  param height: length = 750mm;
+
+  let top_t = 32mm;
+  let leg_h = height - top_t;
+
+  shape top = move(
+    furn.beveled_panel(width=width, depth=depth, thick=top_t, chamfer=4mm),
+    (0mm, 0mm, leg_h + top_t / 2)
+  );
+  shape leg_proto = furn.tapered_leg(height=leg_h, top_w=54mm, bot_w=30mm);
+  let ox = width / 2 - 75mm;
+  let oy = depth / 2 - 75mm;
+
+  shape leg_fr = move(leg_proto, (ox, oy, 0mm));
+  shape leg_fl = mirror(leg_fr, (1, 0, 0));
+  shape leg_br = mirror(leg_fr, (0, 1, 0));
+  shape leg_bl = mirror(leg_fl, (0, 1, 0));
+
+  shape desk = group([top, leg_fr, leg_fl, leg_br, leg_bl]);
+  socket work_surface = (0mm, 0mm, height);
+  output desk;
+}

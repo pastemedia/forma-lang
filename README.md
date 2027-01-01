@@ -37,9 +37,9 @@ code --install-extension editors/vscode/formalang-vscode-1.2.0.vsix
 python3 benchmarks/run_benchmarks.py
 ```
 
-## Model Library (28 `.forma` Examples)
+## Model Library (32 `.forma` Examples)
 
-- **Core Examples (`examples/`)**: 14 parametric mechanical, architectural, and assembly models (`table.forma`, `modular_enclosure_assembly.forma`, `gearbox_subassembly.forma`, `precision_enclosure.forma`, etc.).
+- **Core Examples (`examples/`)**: 13 parametric mechanical, architectural, and assembly models (`table.forma`, `modular_enclosure_assembly.forma`, `gearbox_subassembly.forma`, `precision_enclosure.forma`, etc.).
 - **Standard Library (`stdlib/`)**: 5 reusable parametric modules (`fasteners.forma`, `gears.forma`, `brackets.forma`, `bearings.forma`, `extrusions.forma`).
 - **Multi-Domain Gallery (`examples/gallery/`)**: 6 watertight models (`quadcopter_frame`, `spiral_staircase`, `heatsink_extrusion`, `bookshelf_unit`, `chess_rook`, `cnc_gantry_frame`).
 - **Furniture Collection (`examples/furniture/`)**: 8 watertight multi-material models (`dining_table`, `dining_chair`, `standing_desk`, `lounge_armchair`, `coffee_table`, `bed_frame`, `wardrobe_cabinet`, `bar_stool`).

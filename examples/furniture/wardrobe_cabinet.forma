@@ -1,0 +1,77 @@
+@version 1.2;
+
+// Modular 2-door oak & plywood wardrobe with lower drawers, internal hanging rod, and brass pulls.
+model wardrobe_cabinet {
+  param width: length = 1000mm;
+  param depth: length = 580mm;
+  param height: length = 2050mm;
+  param panel_t: length = 20mm;
+  param plinth_h: length = 90mm;
+
+  require width >= 700mm;
+  require depth >= 450mm;
+  require height >= 1600mm;
+
+  let inner_w = width - 2 * panel_t;
+  let inner_d = depth - panel_t - 12mm;
+  let drawer_h = 210mm;
+  let door_base_z = plinth_h + panel_t + 2 * drawer_h + 16mm;
+  let door_h = height - panel_t - door_base_z - 6mm;
+  let door_w = inner_w / 2 - 4mm;
+
+  // Recessed base plinth
+  shape plinth = move(box(width - 20mm, depth - 50mm, plinth_h), (0mm, 15mm, plinth_h / 2));
+
+  // Carcass side panels aligned via align_socket
+  shape side_raw = box(panel_t, depth, height - plinth_h);
+  shape side_l = align_socket(side_raw, (0mm, 0mm, -(height - plinth_h) / 2), (-width / 2 + panel_t / 2, 0mm, plinth_h));
+  shape side_r = align_socket(side_raw, (0mm, 0mm, -(height - plinth_h) / 2), ( width / 2 - panel_t / 2, 0mm, plinth_h));
+
+  // Top, bottom, back panel, and internal shelf + steel hanging rod
+  shape bottom_panel = move(box(inner_w, depth - 12mm, panel_t), (0mm, -6mm, plinth_h + panel_t / 2));
+  shape top_panel    = move(box(inner_w, depth - 12mm, panel_t), (0mm, -6mm, height - panel_t / 2));
+  shape back_panel   = move(box(inner_w, 12mm, height - plinth_h - 2 * panel_t), (0mm, depth / 2 - 6mm, plinth_h + (height - plinth_h) / 2));
+  shape top_shelf    = move(box(inner_w, inner_d - 20mm, panel_t), (0mm, 6mm, height - 360mm));
+  shape hang_rod     = move(rotate(cylinder(14mm, inner_w - 8mm, 16), (0, 1, 0), 90deg), (0mm, 0mm, height - 430mm));
+
+  // Two lower drawer fronts + horizontal brass pulls
+  shape drawer1 = move(box(inner_w - 8mm, 22mm, drawer_h - 6mm), (0mm, -depth / 2 + 11mm, plinth_h + panel_t + drawer_h / 2));
+  shape drawer2 = move(box(inner_w - 8mm, 22mm, drawer_h - 6mm), (0mm, -depth / 2 + 11mm, plinth_h + panel_t + drawer_h * 1.5 + 4mm));
+  shape pull_d1 = move(box(160mm, 22mm, 14mm), (0mm, -depth / 2 - 11mm, plinth_h + panel_t + drawer_h / 2));
+  shape pull_d2 = move(box(160mm, 22mm, 14mm), (0mm, -depth / 2 - 11mm, plinth_h + panel_t + drawer_h * 1.5 + 4mm));
+
+  // Twin upper doors + vertical brass handles
+  shape door_l = move(box(door_w, 22mm, door_h), (-door_w / 2 - 2mm, -depth / 2 + 11mm, door_base_z + door_h / 2));
+  shape door_r = move(box(door_w, 22mm, door_h), ( door_w / 2 + 2mm, -depth / 2 + 11mm, door_base_z + door_h / 2));
+  shape handle_l = move(box(14mm, 24mm, 220mm), (-26mm, -depth / 2 - 12mm, door_base_z + 240mm));
+  shape handle_r = move(box(14mm, 24mm, 220mm), ( 26mm, -depth / 2 - 12mm, door_base_z + 240mm));
+
+  slot plinth = "walnut";
+  slot side_l = "oak";
+  slot side_r = "oak";
+  slot bottom_panel = "plywood";
+  slot top_panel = "oak";
+  slot back_panel = "plywood";
+  slot top_shelf = "plywood";
+  slot hang_rod = "steel";
+  slot drawer1 = "oak";
+  slot drawer2 = "oak";
+  slot pull_d1 = "brass";
+  slot pull_d2 = "brass";
+  slot door_l = "oak";
+  slot door_r = "oak";
+  slot handle_l = "brass";
+  slot handle_r = "brass";
+
+  shape wardrobe = group([
+    plinth, side_l, side_r, bottom_panel, top_panel, back_panel,
+    top_shelf, hang_rod,
+    drawer1, drawer2, pull_d1, pull_d2,
+    door_l, door_r, handle_l, handle_r
+  ]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket top_surface = (0mm, 0mm, height);
+
+  output wardrobe;
+}

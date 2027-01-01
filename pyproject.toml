@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "formalang"
+version = "1.2.0"
+description = "FormaLang v1.2.0 — AI-native declarative, typed, parametric 3D modelling language"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.scripts]
+forma = "formalang.cli:main"

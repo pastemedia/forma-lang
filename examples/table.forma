@@ -1,0 +1,31 @@
+@version 0.1;
+// Section 4.2 canonical furniture example
+model table {
+  param width: length = 1200mm;
+  param depth: length = 600mm;
+  param height: length = 750mm;
+  param leg: length = 50mm;
+
+  let t = 40mm;
+  let inset = 50mm;
+  let leg_h = height - t;
+  require height > t;
+  require width > 2 * (inset + leg);
+  require depth > 2 * (inset + leg);
+
+  shape slab = move(box(width, depth, t),
+                    (0mm, 0mm, leg_h + t / 2));
+  shape leg_shape = box(leg, leg, leg_h);
+  let x = width / 2 - inset - leg / 2;
+  let y = depth / 2 - inset - leg / 2;
+
+  shape a = move(leg_shape, ( x,  y, leg_h / 2));
+  shape b = move(leg_shape, (-x,  y, leg_h / 2));
+  shape c = move(leg_shape, (-x, -y, leg_h / 2));
+  shape d = move(leg_shape, ( x, -y, leg_h / 2));
+  shape assembly = group([slab, a, b, c, d]);
+
+  slot slab = "wood";
+  slot leg_shape = "wood";
+  output assembly;
+}

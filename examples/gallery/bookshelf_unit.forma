@@ -1,0 +1,38 @@
+@version 1.2;
+
+// Parametric modular walnut-and-steel bookshelf unit (zero-interference assembly).
+model bookshelf_unit {
+  param width: length = 900mm;
+  param depth: length = 320mm;
+  param height: length = 1600mm;
+  param board_t: length = 24mm;
+  param shelf_count: int = 5;
+
+  require width >= 400mm;
+  require height >= 800mm;
+  require shelf_count >= 2;
+
+  let inner_w = width - 2 * board_t;
+  let shelf_step = (height - board_t) / (shelf_count - 1);
+
+  shape side_raw = box(board_t, depth, height);
+  shape left_side = align_socket(side_raw, (0mm, 0mm, -height / 2), (-width / 2 + board_t / 2, 0mm, 0mm));
+  shape right_side = align_socket(side_raw, (0mm, 0mm, -height / 2), (width / 2 - board_t / 2, 0mm, 0mm));
+
+  shape shelf0 = move(box(inner_w, depth - 8mm, board_t), (0mm, 0mm, board_t / 2));
+  shape shelves = linear_array(shelf0, shelf_count, (0mm, 0mm, shelf_step));
+
+  shape back_brace = move(box(inner_w, 8mm, 120mm), (0mm, depth / 2 - 4mm, height * 0.5));
+
+  slot left_side = "walnut";
+  slot right_side = "walnut";
+  slot shelf0 = "walnut";
+  slot back_brace = "steel";
+
+  shape unit = group([left_side, right_side, shelves, back_brace]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket top_surface = (0mm, 0mm, height);
+
+  output unit;
+}

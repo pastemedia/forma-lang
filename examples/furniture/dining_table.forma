@@ -1,0 +1,72 @@
+@version 1.2;
+
+// Scandinavian solid oak dining table with rounded tabletop, recessed apron, and tapered legs with brass ferrules.
+model dining_table {
+  param length: length = 1800mm;
+  param width: length = 920mm;
+  param height: length = 750mm;
+  param top_t: length = 36mm;
+  param corner_r: length = 48mm;
+  param leg_inset_x: length = 110mm;
+  param leg_inset_y: length = 85mm;
+
+  require length >= 1000mm;
+  require width >= 650mm;
+  require height >= 680mm;
+
+  let leg_h = height - top_t;
+  let ferrule_h = 55mm;
+  let wood_leg_h = leg_h - ferrule_h;
+  let apron_h = 68mm;
+  let apron_t = 22mm;
+  let lx = length / 2 - leg_inset_x;
+  let ly = width / 2 - leg_inset_y;
+
+  // Rounded solid oak tabletop
+  shape top_prof = rounded_rect(length, width, corner_r, 8);
+  shape tabletop = move(extrude(top_prof, top_t), (0mm, 0mm, leg_h));
+
+  // Recessed structural apron frame
+  shape apron_front = move(box(length - 2 * leg_inset_x - 60mm, apron_t, apron_h), (0mm, -ly, leg_h - apron_h / 2));
+  shape apron_back  = move(box(length - 2 * leg_inset_x - 60mm, apron_t, apron_h), (0mm,  ly, leg_h - apron_h / 2));
+  shape apron_left  = move(box(apron_t, width - 2 * leg_inset_y - 60mm, apron_h), (-lx, 0mm, leg_h - apron_h / 2));
+  shape apron_right = move(box(apron_t, width - 2 * leg_inset_y - 60mm, apron_h), ( lx, 0mm, leg_h - apron_h / 2));
+
+  // Tapered oak legs (wider at top, slimmer at bottom) + brass foot ferrules
+  shape leg_raw = rotate(taper(cylinder(28mm, wood_leg_h, 20), 0.72), (1, 0, 0), 180deg);
+  shape leg_fl = move(leg_raw, (-lx, -ly, ferrule_h + wood_leg_h / 2));
+  shape leg_fr = move(leg_raw, ( lx, -ly, ferrule_h + wood_leg_h / 2));
+  shape leg_bl = move(leg_raw, (-lx,  ly, ferrule_h + wood_leg_h / 2));
+  shape leg_br = move(leg_raw, ( lx,  ly, ferrule_h + wood_leg_h / 2));
+
+  shape fer_raw = cylinder(20mm, ferrule_h, 20);
+  shape fer_fl = move(fer_raw, (-lx, -ly, ferrule_h / 2));
+  shape fer_fr = move(fer_raw, ( lx, -ly, ferrule_h / 2));
+  shape fer_bl = move(fer_raw, (-lx,  ly, ferrule_h / 2));
+  shape fer_br = move(fer_raw, ( lx,  ly, ferrule_h / 2));
+
+  slot tabletop = "oak";
+  slot apron_front = "oak";
+  slot apron_back = "oak";
+  slot apron_left = "oak";
+  slot apron_right = "oak";
+  slot leg_fl = "oak";
+  slot leg_fr = "oak";
+  slot leg_bl = "oak";
+  slot leg_br = "oak";
+  slot fer_fl = "brass";
+  slot fer_fr = "brass";
+  slot fer_bl = "brass";
+  slot fer_br = "brass";
+
+  shape table = group([
+    tabletop, apron_front, apron_back, apron_left, apron_right,
+    leg_fl, leg_fr, leg_bl, leg_br,
+    fer_fl, fer_fr, fer_bl, fer_br
+  ]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket tabletop_center = (0mm, 0mm, height);
+
+  output table;
+}

@@ -1,0 +1,38 @@
+@version 1.2;
+
+// FormaLang Standard Library: Parametric Deep-Groove Ball Bearing
+model ball_bearing {
+  param outer_r: length = 16mm;
+  param inner_r: length = 6mm;
+  param width: length = 7mm;
+  param balls: int = 8;
+
+  require outer_r > inner_r + 4mm;
+  require width >= 3mm;
+  require balls >= 4;
+
+  let pitch_r = (outer_r + inner_r) / 2;
+  let ball_r = (outer_r - inner_r) * 0.24;
+
+  shape outer_race = difference(
+    cylinder(outer_r, width, 32),
+    cylinder(pitch_r + ball_r * 0.75, width * 2, 32)
+  );
+  shape inner_race = difference(
+    cylinder(pitch_r - ball_r * 0.75, width, 32),
+    cylinder(inner_r, width * 2, 24)
+  );
+  shape single_ball = move(sphere(ball_r, 12, 8), (pitch_r, 0mm, 0mm));
+  shape ball_ring = radial_array(single_ball, balls, (0, 0, 1), 360deg);
+
+  slot outer_race = "steel";
+  slot inner_race = "steel";
+  slot single_ball = "stainless";
+
+  shape bearing = group([outer_race, inner_race, ball_ring]);
+
+  socket shaft_bore = (0mm, 0mm, 0mm);
+  socket face_top = (0mm, 0mm, width / 2);
+
+  output bearing;
+}

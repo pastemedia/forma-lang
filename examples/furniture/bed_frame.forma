@@ -1,0 +1,75 @@
+@version 1.2;
+
+// Queen platform bed frame in solid oak with pine mattress slats and upholstered headboard.
+model bed_frame {
+  param mattress_w: length = 1520mm;
+  param mattress_l: length = 2030mm;
+  param platform_h: length = 340mm;
+  param headboard_h: length = 1080mm;
+  param slat_count: int = 12;
+
+  require mattress_w >= 900mm;
+  require mattress_l >= 1800mm;
+  require slat_count >= 6;
+
+  let rail_t = 32mm;
+  let rail_h = 140mm;
+  let leg_h = platform_h - rail_h;
+  let outer_w = mattress_w + 2 * rail_t;
+  let outer_l = mattress_l + 2 * rail_t;
+  let slat_step = (mattress_l - 120mm) / (slat_count - 1);
+
+  // Solid oak perimeter frame rails
+  shape side_l = move(box(rail_t, mattress_l, rail_h), (-mattress_w / 2 - rail_t / 2, 0mm, leg_h + rail_h / 2));
+  shape side_r = move(box(rail_t, mattress_l, rail_h), ( mattress_w / 2 + rail_t / 2, 0mm, leg_h + rail_h / 2));
+  shape foot_rail = move(box(outer_w, rail_t, rail_h), (0mm, -mattress_l / 2 - rail_t / 2, leg_h + rail_h / 2));
+  shape head_rail = move(box(outer_w, rail_t, rail_h), (0mm,  mattress_l / 2 + rail_t / 2, leg_h + rail_h / 2));
+
+  // Center spine beam + 5 solid oak legs
+  shape spine = move(box(50mm, mattress_l - 20mm, 65mm), (0mm, 0mm, leg_h + 32.5mm));
+  shape leg_raw = box(60mm, 60mm, leg_h);
+  shape leg_fl = move(leg_raw, (-outer_w / 2 + 45mm, -outer_l / 2 + 45mm, leg_h / 2));
+  shape leg_fr = move(leg_raw, ( outer_w / 2 - 45mm, -outer_l / 2 + 45mm, leg_h / 2));
+  shape leg_bl = move(leg_raw, (-outer_w / 2 + 45mm,  outer_l / 2 - 45mm, leg_h / 2));
+  shape leg_br = move(leg_raw, ( outer_w / 2 - 45mm,  outer_l / 2 - 45mm, leg_h / 2));
+  shape leg_c  = move(leg_raw, (0mm, 0mm, leg_h / 2));
+
+  // Pine mattress support slats
+  shape slat0 = move(box(mattress_w - 8mm, 70mm, 22mm), (0mm, -(mattress_l - 120mm) / 2, leg_h + 76mm));
+  shape slats = linear_array(slat0, slat_count, (0mm, slat_step, 0mm));
+
+  // Tall walnut headboard + upholstered fabric cushion inset
+  shape hb_panel = move(
+    box(outer_w + 40mm, 44mm, headboard_h - leg_h),
+    (0mm, outer_l / 2 + 22mm, leg_h + (headboard_h - leg_h) / 2)
+  );
+  shape hb_cushion = move(
+    box(mattress_w - 60mm, 54mm, 480mm),
+    (0mm, outer_l / 2 - 27mm, platform_h + 300mm)
+  );
+
+  slot side_l = "oak";
+  slot side_r = "oak";
+  slot foot_rail = "oak";
+  slot head_rail = "oak";
+  slot spine = "oak";
+  slot leg_fl = "oak";
+  slot leg_fr = "oak";
+  slot leg_bl = "oak";
+  slot leg_br = "oak";
+  slot leg_c = "oak";
+  slot slat0 = "pine";
+  slot hb_panel = "walnut";
+  slot hb_cushion = "fabric";
+
+  shape bed = group([
+    side_l, side_r, foot_rail, head_rail, spine,
+    leg_fl, leg_fr, leg_bl, leg_br, leg_c,
+    slats, hb_panel, hb_cushion
+  ]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket mattress_base = (0mm, 0mm, leg_h + 87mm);
+
+  output bed;
+}

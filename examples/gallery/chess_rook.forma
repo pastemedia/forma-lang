@@ -1,0 +1,41 @@
+@version 1.2;
+
+// Parametric lathe-turned chess rook with revolved body and radial crenellations.
+model chess_rook {
+  param base_r: length = 16mm;
+  param waist_r: length = 9.5mm;
+  param crown_r: length = 13.5mm;
+  param body_h: length = 46mm;
+  param merlon_h: length = 6mm;
+  param merlons: int = 6;
+
+  require base_r > waist_r;
+  require body_h >= 25mm;
+  require merlons >= 4;
+
+  shape profile = polygon([
+    (0mm, 0mm),
+    (base_r, 0mm),
+    (base_r, 4mm),
+    (base_r * 0.82, 7mm),
+    (waist_r * 1.15, 11mm),
+    (waist_r, 24mm),
+    (waist_r * 1.1, 35mm),
+    (crown_r, 39mm),
+    (crown_r, body_h),
+    (0mm, body_h)
+  ]);
+
+  shape turned_body = uv_unwrap(revolve(profile, 360deg, 32), 50mm);
+  shape merlon0 = move(box(4.5mm, 5.5mm, merlon_h), (crown_r - 2.6mm, 0mm, body_h + merlon_h / 2));
+  shape battlements = radial_array(merlon0, merlons, (0, 0, 1), 360deg);
+
+  slot turned_body = "walnut";
+  slot merlon0 = "walnut";
+
+  shape rook = group([turned_body, battlements]);
+
+  socket board_seat = (0mm, 0mm, 0mm);
+
+  output rook;
+}

@@ -1,0 +1,68 @@
+@version 1.2;
+
+// Electric sit-stand walnut & steel desk with CSG cable grommet, telescoping T-columns, and cable tray.
+model standing_desk {
+  param width: length = 1500mm;
+  param depth: length = 750mm;
+  param desk_height: length = 1040mm;
+  param top_t: length = 30mm;
+
+  require width >= 1000mm;
+  require depth >= 600mm;
+  require desk_height >= 700mm;
+  require desk_height <= 1250mm;
+
+  let foot_h = 26mm;
+  let col_total_h = desk_height - top_t - foot_h;
+  let lower_col_h = 520mm;
+  let upper_col_h = col_total_h - lower_col_h;
+  let col_x = width / 2 - 170mm;
+
+  // Rounded walnut desktop with CSG cable-pass grommet hole
+  shape top_prof = rounded_rect(width, depth, 20mm, 6);
+  shape top_raw = extrude(top_prof, top_t);
+  shape grommet_hole = move(cylinder(32mm, top_t * 2, 24), (0mm, depth / 2 - 85mm, top_t / 2));
+  shape desktop = move(difference(top_raw, grommet_hole), (0mm, 0mm, desk_height - top_t));
+
+  // Dual steel T-feet
+  shape foot_l = move(box(74mm, depth - 90mm, foot_h), (-col_x, 0mm, foot_h / 2));
+  shape foot_r = move(box(74mm, depth - 90mm, foot_h), ( col_x, 0mm, foot_h / 2));
+
+  // Lower outer steel columns
+  shape lcol_l = move(box(76mm, 76mm, lower_col_h), (-col_x, 0mm, foot_h + lower_col_h / 2));
+  shape lcol_r = move(box(76mm, 76mm, lower_col_h), ( col_x, 0mm, foot_h + lower_col_h / 2));
+
+  // Upper telescoping inner steel columns
+  shape ucol_l = move(box(62mm, 62mm, upper_col_h), (-col_x, 0mm, foot_h + lower_col_h + upper_col_h / 2));
+  shape ucol_r = move(box(62mm, 62mm, upper_col_h), ( col_x, 0mm, foot_h + lower_col_h + upper_col_h / 2));
+
+  // Under-desk support brackets, crossbar, and cable tray
+  shape brk_l = move(box(48mm, depth - 180mm, 24mm), (-col_x, 0mm, desk_height - top_t - 12mm));
+  shape brk_r = move(box(48mm, depth - 180mm, 24mm), ( col_x, 0mm, desk_height - top_t - 12mm));
+  shape crossbar = move(box(2 * col_x - 62mm, 44mm, 44mm), (0mm, 0mm, desk_height - top_t - 34mm));
+  shape cable_tray = move(box(width * 0.56, 110mm, 60mm), (0mm, depth / 2 - 115mm, desk_height - top_t - 58mm));
+
+  slot desktop = "walnut";
+  slot foot_l = "steel";
+  slot foot_r = "steel";
+  slot lcol_l = "steel";
+  slot lcol_r = "steel";
+  slot ucol_l = "aluminum";
+  slot ucol_r = "aluminum";
+  slot brk_l = "steel";
+  slot brk_r = "steel";
+  slot crossbar = "steel";
+  slot cable_tray = "steel";
+
+  shape desk = group([
+    desktop, foot_l, foot_r,
+    lcol_l, lcol_r, ucol_l, ucol_r,
+    brk_l, brk_r, crossbar, cable_tray
+  ]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket desktop_center = (0mm, 0mm, desk_height);
+  socket monitor_mount = (0mm, depth / 2 - 40mm, desk_height);
+
+  output desk;
+}

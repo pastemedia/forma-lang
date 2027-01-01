@@ -1,0 +1,55 @@
+@version 1.2;
+
+// Parametric architectural spiral staircase with steel column and oak radial treads.
+model spiral_staircase {
+  param total_h: length = 2800mm;
+  param radius: length = 850mm;
+  param pole_r: length = 75mm;
+  param tread_t: length = 42mm;
+  param tread_w: length = 260mm;
+  param steps: int = 12;
+
+  require total_h >= 1200mm;
+  require radius > pole_r + 300mm;
+  require steps >= 6;
+
+  shape center_pole = move(cylinder(pole_r, total_h, 24), (0mm, 0mm, total_h / 2));
+  shape base_flange = move(cylinder(pole_r * 2.2, 20mm, 24), (0mm, 0mm, 10mm));
+
+  // Stepped oak treads radiating from the central column
+  shape tread_base = move(box(radius - pole_r, tread_w, tread_t), (pole_r + (radius - pole_r) / 2, 0mm, 0mm));
+  shape t1 = move(rotate(tread_base, (0, 0, 1), 0deg), (0mm, 0mm, total_h * 1 / 12));
+  shape t2 = move(rotate(tread_base, (0, 0, 1), 30deg), (0mm, 0mm, total_h * 2 / 12));
+  shape t3 = move(rotate(tread_base, (0, 0, 1), 60deg), (0mm, 0mm, total_h * 3 / 12));
+  shape t4 = move(rotate(tread_base, (0, 0, 1), 90deg), (0mm, 0mm, total_h * 4 / 12));
+  shape t5 = move(rotate(tread_base, (0, 0, 1), 120deg), (0mm, 0mm, total_h * 5 / 12));
+  shape t6 = move(rotate(tread_base, (0, 0, 1), 150deg), (0mm, 0mm, total_h * 6 / 12));
+  shape t7 = move(rotate(tread_base, (0, 0, 1), 180deg), (0mm, 0mm, total_h * 7 / 12));
+  shape t8 = move(rotate(tread_base, (0, 0, 1), 210deg), (0mm, 0mm, total_h * 8 / 12));
+  shape t9 = move(rotate(tread_base, (0, 0, 1), 240deg), (0mm, 0mm, total_h * 9 / 12));
+  shape t10 = move(rotate(tread_base, (0, 0, 1), 270deg), (0mm, 0mm, total_h * 10 / 12));
+  shape t11 = move(rotate(tread_base, (0, 0, 1), 300deg), (0mm, 0mm, total_h * 11 / 12));
+  shape t12 = move(rotate(tread_base, (0, 0, 1), 330deg), (0mm, 0mm, total_h));
+
+  slot center_pole = "steel";
+  slot base_flange = "steel";
+  slot t1 = "oak";
+  slot t2 = "oak";
+  slot t3 = "oak";
+  slot t4 = "oak";
+  slot t5 = "oak";
+  slot t6 = "oak";
+  slot t7 = "oak";
+  slot t8 = "oak";
+  slot t9 = "oak";
+  slot t10 = "oak";
+  slot t11 = "oak";
+  slot t12 = "oak";
+
+  shape stair = group([center_pole, base_flange, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12]);
+
+  socket floor_entry = (radius, 0mm, 0mm);
+  socket landing_exit = (radius, 0mm, total_h);
+
+  output stair;
+}

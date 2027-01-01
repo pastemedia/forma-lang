@@ -1,0 +1,72 @@
+@version 1.2;
+
+// Mid-century walnut dining chair with upholstered fabric cushion, tapered legs, and slatted backrest.
+model dining_chair {
+  param seat_w: length = 460mm;
+  param seat_d: length = 440mm;
+  param seat_h: length = 450mm;
+  param back_h: length = 820mm;
+  param slat_count: int = 3;
+
+  require seat_w >= 380mm;
+  require seat_h >= 400mm;
+  require back_h > seat_h + 200mm;
+
+  let frame_t = 24mm;
+  let cushion_t = 34mm;
+  let leg_h = seat_h - cushion_t - frame_t;
+  let lx = seat_w / 2 - 36mm;
+  let ly = seat_d / 2 - 36mm;
+  let post_h = back_h - seat_h + frame_t;
+
+  // Rounded walnut seat base + upholstered fabric cushion
+  shape seat_prof = rounded_rect(seat_w, seat_d, 28mm, 6);
+  shape seat_pan = move(extrude(seat_prof, frame_t), (0mm, 0mm, leg_h));
+
+  shape cush_prof = rounded_rect(seat_w - 24mm, seat_d - 24mm, 24mm, 6);
+  shape cushion = move(extrude(cush_prof, cushion_t), (0mm, 0mm, leg_h + frame_t));
+
+  // Four tapered walnut legs
+  shape leg_raw = rotate(taper(cylinder(18mm, leg_h, 16), 0.72), (1, 0, 0), 180deg);
+  shape leg_fl = move(leg_raw, (-lx, -ly, leg_h / 2));
+  shape leg_fr = move(leg_raw, ( lx, -ly, leg_h / 2));
+  shape leg_bl = move(leg_raw, (-lx,  ly, leg_h / 2));
+  shape leg_br = move(leg_raw, ( lx,  ly, leg_h / 2));
+
+  // Side stretchers and cross stretcher
+  shape stretch_l = move(box(20mm, 2 * ly - 32mm, 22mm), (-lx, 0mm, 145mm));
+  shape stretch_r = move(box(20mm, 2 * ly - 32mm, 22mm), ( lx, 0mm, 145mm));
+  shape stretch_c = move(box(2 * lx - 24mm, 20mm, 22mm), (0mm, 0mm, 145mm));
+
+  // Backrest stiles + horizontal slats
+  shape post_l = move(box(28mm, 32mm, post_h), (-lx, ly, leg_h + frame_t + post_h / 2));
+  shape post_r = move(box(28mm, 32mm, post_h), ( lx, ly, leg_h + frame_t + post_h / 2));
+
+  shape slat0 = move(box(2 * lx - 28mm, 16mm, 54mm), (0mm, ly, seat_h + 100mm));
+  shape slats = linear_array(slat0, slat_count, (0mm, 0mm, 95mm));
+
+  slot seat_pan = "walnut";
+  slot cushion = "fabric";
+  slot leg_fl = "walnut";
+  slot leg_fr = "walnut";
+  slot leg_bl = "walnut";
+  slot leg_br = "walnut";
+  slot stretch_l = "walnut";
+  slot stretch_r = "walnut";
+  slot stretch_c = "walnut";
+  slot post_l = "walnut";
+  slot post_r = "walnut";
+  slot slat0 = "walnut";
+
+  shape chair = group([
+    seat_pan, cushion,
+    leg_fl, leg_fr, leg_bl, leg_br,
+    stretch_l, stretch_r, stretch_c,
+    post_l, post_r, slats
+  ]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket seat_surface = (0mm, 0mm, seat_h);
+
+  output chair;
+}

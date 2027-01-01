@@ -1,0 +1,79 @@
+@version 1.2;
+
+// Mid-century oak & cognac leather lounge armchair with wrap-around armrests and brass pins.
+model lounge_armchair {
+  param width: length = 720mm;
+  param depth: length = 760mm;
+  param seat_h: length = 410mm;
+  param arm_h: length = 600mm;
+  param back_h: length = 790mm;
+
+  require width >= 600mm;
+  require depth >= 650mm;
+
+  let arm_w = 56mm;
+  let inner_w = width - 2 * arm_w;
+  let leg_t = 44mm;
+  let base_z = 265mm;
+  let seat_cush_t = seat_h - base_z;
+  let ax = width / 2 - arm_w / 2;
+  let fy = -depth / 2 + 60mm;
+  let by = depth / 2 - 60mm;
+
+  // Left and right solid oak side frames (front legs, rear legs, lower rails, sculpted armrests)
+  shape fleg_l = move(box(leg_t, leg_t, arm_h - 32mm), (-ax, fy, (arm_h - 32mm) / 2));
+  shape fleg_r = move(box(leg_t, leg_t, arm_h - 32mm), ( ax, fy, (arm_h - 32mm) / 2));
+  shape bleg_l = move(box(leg_t, leg_t, arm_h - 32mm), (-ax, by, (arm_h - 32mm) / 2));
+  shape bleg_r = move(box(leg_t, leg_t, arm_h - 32mm), ( ax, by, (arm_h - 32mm) / 2));
+
+  shape srail_l = move(box(leg_t, depth - 164mm, 48mm), (-ax, 0mm, base_z - 24mm));
+  shape srail_r = move(box(leg_t, depth - 164mm, 48mm), ( ax, 0mm, base_z - 24mm));
+
+  shape arm_prof = rounded_rect(arm_w, depth - 40mm, 18mm, 6);
+  shape arm_l = move(extrude(arm_prof, 32mm), (-ax, 0mm, arm_h - 32mm));
+  shape arm_r = move(extrude(arm_prof, 32mm), ( ax, 0mm, arm_h - 32mm));
+
+  // Seat deck + leather seat cushion + reclined leather backrest cushion
+  shape deck = move(box(inner_w, depth - 140mm, 28mm), (0mm, 0mm, base_z - 14mm));
+
+  shape scush_prof = rounded_rect(inner_w - 12mm, depth - 150mm, 34mm, 6);
+  shape seat_cushion = move(extrude(scush_prof, seat_cush_t), (0mm, -15mm, base_z));
+
+  shape bcush_prof = rounded_rect(inner_w - 16mm, 130mm, 28mm, 6);
+  shape back_cushion = move(
+    rotate(extrude(bcush_prof, back_h - seat_h + 20mm), (1, 0, 0), -12deg),
+    (0mm, depth / 2 - 125mm, seat_h - 10mm)
+  );
+
+  // Rear oak backrest support rail + brass joinery pins
+  shape back_rail = move(box(inner_w, 34mm, 54mm), (0mm, by, arm_h - 70mm));
+  shape pin_l = move(rotate(cylinder(7mm, arm_w + 6mm, 16), (0, 1, 0), 90deg), (-ax, fy, arm_h - 16mm));
+  shape pin_r = move(rotate(cylinder(7mm, arm_w + 6mm, 16), (0, 1, 0), 90deg), ( ax, fy, arm_h - 16mm));
+
+  slot fleg_l = "oak";
+  slot fleg_r = "oak";
+  slot bleg_l = "oak";
+  slot bleg_r = "oak";
+  slot srail_l = "oak";
+  slot srail_r = "oak";
+  slot arm_l = "oak";
+  slot arm_r = "oak";
+  slot deck = "oak";
+  slot back_rail = "oak";
+  slot seat_cushion = "leather";
+  slot back_cushion = "leather";
+  slot pin_l = "brass";
+  slot pin_r = "brass";
+
+  shape armchair = group([
+    fleg_l, fleg_r, bleg_l, bleg_r,
+    srail_l, srail_r, arm_l, arm_r,
+    deck, back_rail, seat_cushion, back_cushion,
+    pin_l, pin_r
+  ]);
+
+  socket floor_center = (0mm, 0mm, 0mm);
+  socket seat_center = (0mm, -15mm, seat_h);
+
+  output armchair;
+}

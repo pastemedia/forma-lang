@@ -1,0 +1,44 @@
+@version 1.1;
+
+// FormaLang Standard Library: Fasteners (hex_bolt, washer)
+model hex_bolt {
+  param shank_r: length = 3mm;
+  param shank_h: length = 20mm;
+  param head_r: length = 5.5mm;
+  param head_h: length = 4mm;
+
+  require shank_r > 0.5mm;
+  require shank_h > 2mm;
+  require head_r > shank_r;
+  require head_h > 1mm;
+
+  shape shank = move(cylinder(shank_r, shank_h, 24), (0mm, 0mm, -shank_h / 2));
+  shape head = move(cylinder(head_r, head_h, 6), (0mm, 0mm, head_h / 2));
+  shape bolt = union(head, shank);
+  slot bolt = "stainless";
+
+  socket bearing_face = (0mm, 0mm, 0mm);
+  socket tip = (0mm, 0mm, -shank_h);
+
+  output bolt;
+}
+
+model washer {
+  param outer_r: length = 7mm;
+  param inner_r: length = 3.2mm;
+  param thickness: length = 1.6mm;
+
+  require outer_r > inner_r;
+  require inner_r > 0.5mm;
+  require thickness > 0.2mm;
+
+  shape disc = cylinder(outer_r, thickness, 32);
+  shape hole = cylinder(inner_r, thickness * 2, 32);
+  shape body = move(difference(disc, hole), (0mm, 0mm, thickness / 2));
+  slot body = "stainless";
+
+  socket bottom_face = (0mm, 0mm, 0mm);
+  socket top_face = (0mm, 0mm, thickness);
+
+  output body;
+}

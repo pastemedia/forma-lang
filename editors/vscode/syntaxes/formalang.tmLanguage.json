@@ -1,0 +1,75 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "FormaLang",
+  "scopeName": "source.formalang",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#directives" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#builtins" },
+    { "include": "#numbers" },
+    { "include": "#strings" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.formalang", "match": "//.*$" },
+        { "name": "comment.block.formalang", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "directives": {
+      "patterns": [
+        { "name": "keyword.control.directive.formalang", "match": "@version\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.formalang",
+          "match": "\\b(import|as|model|param|let|shape|require|slot|socket|output)\\b"
+        },
+        {
+          "name": "constant.language.boolean.formalang",
+          "match": "\\b(true|false)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.formalang",
+          "match": "\\b(length|angle|area|volume|scalar|int|bool|string|vec2|vec3|Profile2D|Mesh|MeshSolid|Group)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.formalang",
+          "match": "\\b(box|sphere|cylinder|polygon|rounded_rect|bezier_profile|fillet_profile|svg_profile|extrude|revolve|sweep|loft|bevel|subdivide|twist|taper|shell|align_socket|move|rotate|scale|mirror|linear_array|radial_array|group|union|difference|intersect|uv_unwrap|simplify|heightfield)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.formalang",
+          "match": "\\b[0-9]+(\\.[0-9]+)?(mm3|m3|mm2|m2|mm|cm|m|in|ft|deg|rad|%)?\\b"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.formalang",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.formalang", "match": "\\\\." }
+          ]
+        }
+      ]
+    }
+  }
+}

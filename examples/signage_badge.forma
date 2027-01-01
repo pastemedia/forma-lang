@@ -1,0 +1,10 @@
+@version 0.2;
+// GSL SVG 2D path import -> extruded 3D signage plaque
+model signage_badge {
+  param thickness: length = 12mm;
+
+  shape contour = svg_profile("logo_badge.svg", 1mm);
+  shape plaque = extrude(contour, thickness);
+  slot plaque = "brass";
+  output plaque;
+}

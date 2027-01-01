@@ -1,0 +1,42 @@
+@version 1.2;
+
+// Parametric extruded aluminum finned heatsink with mounting holes.
+model heatsink_extrusion {
+  param width: length = 90mm;
+  param depth: length = 90mm;
+  param base_t: length = 6mm;
+  param fin_h: length = 26mm;
+  param fin_t: length = 2.2mm;
+  param fin_count: int = 11;
+  param hole_r: length = 2.2mm;
+
+  require width >= 40mm;
+  require depth >= 40mm;
+  require fin_count >= 3;
+
+  let fin_span = width - 16mm;
+  let fin_step = fin_span / (fin_count - 1);
+
+  shape base_raw = move(box(width, depth, base_t), (0mm, 0mm, base_t / 2));
+  shape h1 = move(cylinder(hole_r, base_t * 3, 16), (-width / 2 + 6mm, -depth / 2 + 6mm, base_t / 2));
+  shape h2 = move(cylinder(hole_r, base_t * 3, 16), (width / 2 - 6mm, -depth / 2 + 6mm, base_t / 2));
+  shape h3 = move(cylinder(hole_r, base_t * 3, 16), (-width / 2 + 6mm, depth / 2 - 6mm, base_t / 2));
+  shape h4 = move(cylinder(hole_r, base_t * 3, 16), (width / 2 - 6mm, depth / 2 - 6mm, base_t / 2));
+  shape base_h1 = difference(base_raw, h1);
+  shape base_h2 = difference(base_h1, h2);
+  shape base_h3 = difference(base_h2, h3);
+  shape baseplate = difference(base_h3, h4);
+
+  shape fin0 = move(box(fin_t, depth - 8mm, fin_h), (-fin_span / 2, 0mm, base_t + fin_h / 2));
+  shape fins = linear_array(fin0, fin_count, (fin_step, 0mm, 0mm));
+
+  slot baseplate = "aluminum";
+  slot fin0 = "aluminum";
+
+  shape heatsink = group([baseplate, fins]);
+
+  socket cpu_contact = (0mm, 0mm, 0mm);
+  socket fan_mount = (0mm, 0mm, base_t + fin_h);
+
+  output heatsink;
+}
