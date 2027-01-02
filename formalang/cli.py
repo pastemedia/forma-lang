@@ -172,9 +172,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_fmt.add_argument("file", type=Path)
     p_fmt.add_argument("--write", action="store_true")
 
-    sub.add_parser("lsp", help="Start FormaLang v0.3 JSON-RPC Language Server over stdio")
+    p_dom = sub.add_parser("domain", help="Generate a parametric domain asset (human, animal, bird, fish, armchair, coupe) to GLB")
+    p_dom.add_argument("kind", choices=["human", "animal", "bird", "fish", "armchair", "coupe"])
+    p_dom.add_argument("--out", type=Path, required=True)
+    p_dom.add_argument("--json", action="store_true")
+
+    sub.add_parser("lsp", help="Start FormaLang v1.2.0 JSON-RPC Language Server over stdio")
     sub.add_parser("mcp", help="Start FormaLang JSON-RPC 2.0 MCP tool server over stdio")
-    p_studio = sub.add_parser("studio", help="Start FormaStudio v0.3 loopback live editor or export standalone HTML")
+    p_studio = sub.add_parser("studio", help="Start FormaStudio v1.2.0 loopback live editor or export standalone HTML")
     p_studio.add_argument("file", type=Path, nargs="?")
     p_studio.add_argument("--entry", default=None)
     p_studio.add_argument("--port", type=int, default=8765)
@@ -188,10 +193,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             proj.mkdir(parents=True, exist_ok=True)
             (proj / "table.forma").write_text(STARTER_TABLE, encoding="utf-8")
             (proj / "forma.project.json").write_text(
-                json.dumps({"name": args.name, "forma_version": "0.2", "entry": "table.forma"}, indent=2) + "\n",
+                json.dumps({"name": args.name, "forma_version": "1.2.0", "entry": "table.forma"}, indent=2) + "\n",
                 encoding="utf-8",
             )
-            print(f"Initialized FormaLang v0.2 project in {proj}/")
+            print(f"Initialized FormaLang v1.2.0 project in {proj}/")
             return int(ExitCode.OK)
 
         if args.cmd == "check":
@@ -412,6 +417,84 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.cmd == "agent-schema":
             print(json.dumps({"schema": "forma.agent.tools/1.0", "tools": export_agent_tool_schemas()}, indent=2))
+            return int(ExitCode.OK)
+
+        if args.cmd == "domain":
+            from .domains import (
+                build_bird,
+                build_designer_armchair,
+                build_fish,
+                build_human_figure,
+                build_quadruped_animal,
+                build_sports_coupe,
+            )
+            from .eval import EvaluationReport
+            from .fir import FIRDocument
+            from .geometry import compute_bounds
+            from .rigging import export_rigged_glb
+
+            builders = {
+                "human": (build_human_figure, True),
+                "animal": (build_quadruped_animal, True),
+                "bird": (build_bird, True),
+                "fish": (build_fish, True),
+                "armchair": (build_designer_armchair, False),
+                "coupe": (build_sports_coupe, False),
+            }
+            fn, is_rigged = builders[args.kind]
+            built = fn()
+            if is_rigged:
+                export_rigged_glb(built, args.out)
+                payload = {
+                    "status": "ok",
+                    "kind": args.kind,
+                    "rigged": True,
+                    "joints": len(built.joints),
+                    "morph_targets": [m.name for m in built.morph_targets],
+                    "triangles": int(len(built.mesh.indices)),
+                    "output": str(args.out),
+                }
+            else:
+                from .geometry import collect_meshes
+
+                bmin, bmax = compute_bounds(built)
+                parts = collect_meshes(built)
+                dummy_fir = FIRDocument(
+                    schema_version="forma.ir/0.1",
+                    source_version="1.2.0",
+                    model_name=built.name,
+                    source_file="<domain>",
+                    source_sha256="domain",
+                    coordinate_frame={"handedness": "right", "up": "Z", "length_unit": "m"},
+                    parameters={},
+                    nodes=[],
+                    output_node_id="",
+                    output_node_name=built.name,
+                    graph_hash="domain",
+                )
+                rep = EvaluationReport(
+                    fir=dummy_fir,
+                    output=built,
+                    representation="Group",
+                    bounds_min=bmin,
+                    bounds_max=bmax,
+                    volume_m3=0.0,
+                    total_vertices=sum(len(m.vertices) for m in parts),
+                    total_triangles=sum(len(m.indices) for m in parts),
+                    node_count=len(parts),
+                    cache_hits=0,
+                    cache_misses=0,
+                    elapsed_ms=0.0,
+                )
+                export_glb(rep, args.out, write_manifest=False)
+                payload = {
+                    "status": "ok",
+                    "kind": args.kind,
+                    "rigged": False,
+                    "parts": len(built.children),
+                    "output": str(args.out),
+                }
+            _emit(payload, args.json, f"Exported domain asset '{args.kind}' -> {args.out}")
             return int(ExitCode.OK)
 
         if args.cmd == "fmt":

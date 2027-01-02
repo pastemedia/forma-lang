@@ -16,8 +16,11 @@ cd ../..
 pip install ".[manifold]"
 # Override with FORMA_CSG_BACKEND=omega_bsp to force the built-in C++17 BSP fallback
 
-# 3. Run the 85-test conformance & property suite
+# 3. Run the 91-test conformance & property suite
 python3 -m unittest tests/test_conformance.py -v
+
+# 4. Generate hybrid SDF/surface/rigged domain assets (human, animal, bird, fish, armchair, coupe)
+python3 -m formalang domain fish --out build/salmon.glb --json
 
 # 3. Export, validate, inspect BOM, interference, metrology, and AI goal-seeking
 python3 -m formalang check examples/modular_enclosure_assembly.forma --json

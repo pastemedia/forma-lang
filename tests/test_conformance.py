@@ -1536,6 +1536,157 @@ model l_fit {
         finally:
             _NATIVE_LIB.omega_mesh_free(ptr_bud)
 
+    def test_86_sdf_implicit_mt6_watertight_and_budget(self) -> None:
+        import math
+        from formalang.diagnostics import ResourceLimitError
+        from formalang.geometry import validate_mesh
+        from formalang.implicit import (
+            extract_sdf_mesh,
+            sdf_capsule,
+            sdf_mirror_x,
+            sdf_smooth_union,
+            sdf_sphere,
+        )
+
+        # Sphere accuracy & watertightness
+        s = sdf_sphere((0.0, 0.0, 0.0), 0.1)
+        ms = extract_sdf_mesh(s, resolution=20)
+        ts = validate_mesh(ms)
+        self.assertTrue(ts.is_watertight and ts.is_manifold and ts.is_consistently_oriented)
+        exact = (4.0 / 3.0) * math.pi * (0.1 ** 3)
+        self.assertAlmostEqual(ts.signed_volume, exact, delta=exact * 0.02)
+
+        # Smooth-blended organic bilateral form
+        limb = sdf_capsule((0.05, 0.0, 0.0), (0.14, 0.0, -0.08), 0.03, 0.015)
+        body = sdf_smooth_union(sdf_sphere((0.0, 0.0, 0.0), 0.07), sdf_mirror_x(limb), k=0.025)
+        mb = extract_sdf_mesh(body, resolution=20)
+        tb = validate_mesh(mb)
+        self.assertTrue(tb.is_watertight and tb.is_manifold and tb.is_consistently_oriented)
+        self.assertGreater(tb.signed_volume, 0.0)
+
+        # Strict voxel budget enforcement
+        with self.assertRaises(ResourceLimitError) as ctx:
+            extract_sdf_mesh(s, resolution=40, max_voxels=1000)
+        self.assertEqual(ctx.exception.diagnostic.code, "E6020")
+
+    def test_87_surface_rmf_sweep_airfoil_feather_fin(self) -> None:
+        import math
+        from formalang.geometry import validate_mesh
+        from formalang.surface import (
+            make_feather_blade,
+            make_fin_blade,
+            make_fusiform_loft,
+            make_swept_wing,
+            rmf_sweep_profile,
+        )
+
+        pts = [[0.0, t * 0.4, 0.08 * math.sin(t * math.pi * 2.0)] for t in np.linspace(0.0, 1.0, 12)]
+        prof = [[0.03 * math.cos(a), 0.03 * math.sin(a)] for a in np.linspace(0.0, 2.0 * math.pi, 10, endpoint=False)]
+        for m in (
+            rmf_sweep_profile(prof, pts),
+            make_swept_wing(side=1),
+            make_swept_wing(side=-1),
+            make_feather_blade(),
+            make_fusiform_loft(),
+            make_fin_blade(),
+        ):
+            t = validate_mesh(m)
+            self.assertTrue(t.is_watertight and t.is_manifold and t.is_consistently_oriented, msg=m.name)
+            self.assertGreater(t.signed_volume, 0.0, msg=m.name)
+            self.assertIsNotNone(m.corner_uvs, msg=m.name)
+
+    def test_88_rigging_gltf_skins_and_morph_targets(self) -> None:
+        import struct
+        from formalang.domains import build_fish
+        from formalang.export import validate_glb
+        from formalang.rigging import export_rigged_glb
+
+        fish = build_fish()
+        wsum = np.sum(fish.skin_weights, axis=1)
+        self.assertTrue(np.allclose(wsum, 1.0, atol=1e-5))
+        self.assertEqual(len(fish.morph_targets), 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_glb = Path(td) / "salmon.glb"
+            export_rigged_glb(fish, out_glb)
+            self.assertTrue(validate_glb(out_glb)["valid"])
+            raw = out_glb.read_bytes()
+            json_len = struct.unpack_from("<I", raw, 12)[0]
+            gltf = json.loads(raw[20 : 20 + json_len].decode("utf-8"))
+            self.assertEqual(len(gltf["skins"]), 1)
+            self.assertEqual(len(gltf["skins"][0]["joints"]), 6)
+            prim = gltf["meshes"][0]["primitives"][0]
+            self.assertIn("JOINTS_0", prim["attributes"])
+            self.assertIn("WEIGHTS_0", prim["attributes"])
+            self.assertEqual(len(prim["targets"]), 2)
+            self.assertEqual(gltf["meshes"][0]["extras"]["targetNames"], ["swim_left", "swim_right"])
+
+    def test_89_grain_aligned_uvs_and_lod_chain(self) -> None:
+        from formalang.geometry import make_sphere
+        from formalang.uv_lod import build_lod_chain, unwrap_grain_aligned_box_uvs, uv_diagnostics
+
+        sph = make_sphere(0.25, segments=20, rings=14)
+        uv_sph = unwrap_grain_aligned_box_uvs(sph, grain_axis="auto", tile_size_m=0.5)
+        diag = uv_diagnostics(uv_sph)
+        self.assertTrue(diag["has_uvs"] and diag["all_finite"])
+        self.assertGreater(diag["uv_span"][0], 0.5)
+
+        lods = build_lod_chain(uv_sph, ratios=(1.0, 0.5, 0.25))
+        self.assertEqual(len(lods), 3)
+        self.assertGreaterEqual(lods[0]["triangles"], lods[1]["triangles"])
+        self.assertGreaterEqual(lods[1]["triangles"], lods[2]["triangles"])
+        self.assertEqual(lods[0]["error_bound_m"], 0.0)
+
+    def test_90_all_6_domain_builders_watertight_uv_glb(self) -> None:
+        from formalang.domains import (
+            build_bird,
+            build_designer_armchair,
+            build_fish,
+            build_human_figure,
+            build_quadruped_animal,
+            build_sports_coupe,
+        )
+        from formalang.export import validate_glb
+        from formalang.geometry import collect_meshes, validate_mesh
+        from formalang.rigging import export_rigged_glb
+
+        with tempfile.TemporaryDirectory() as td:
+            for fn in (build_human_figure, build_quadruped_animal, build_bird, build_fish):
+                asset = fn()
+                t = validate_mesh(asset.mesh)
+                self.assertTrue(t.is_watertight and t.is_manifold and t.is_consistently_oriented, msg=asset.name)
+                self.assertIsNotNone(asset.mesh.corner_uvs, msg=asset.name)
+                out = Path(td) / f"{asset.name}.glb"
+                export_rigged_glb(asset, out)
+                self.assertTrue(validate_glb(out)["valid"], msg=asset.name)
+
+            for fn in (build_designer_armchair, build_sports_coupe):
+                grp = fn()
+                ms = collect_meshes(grp)
+                self.assertGreater(len(ms), 0)
+                for m in ms:
+                    t = validate_mesh(m)
+                    self.assertTrue(t.is_watertight and t.is_manifold and t.is_consistently_oriented, msg=m.name)
+                    self.assertIsNotNone(m.corner_uvs, msg=m.name)
+
+    def test_91_cli_domain_export_glb(self) -> None:
+        from formalang.export import validate_glb
+
+        with tempfile.TemporaryDirectory() as td:
+            out_glb = Path(td) / "fish_cli.glb"
+            proc = subprocess.run(
+                [sys.executable, "-m", "formalang", "domain", "fish", "--out", str(out_glb), "--json"],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            data = json.loads(proc.stdout)
+            self.assertTrue(data["rigged"])
+            self.assertEqual(data["joints"], 6)
+            self.assertTrue(validate_glb(out_glb)["valid"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
