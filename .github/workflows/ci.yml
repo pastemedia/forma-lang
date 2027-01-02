@@ -17,8 +17,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install runtime dependencies
-        run: python3 -m pip install --upgrade pip numpy manifold3d trimesh
+      - name: Install runtime and oracle dependencies (including Open CASCADE OCP)
+        run: python3 -m pip install --upgrade pip numpy manifold3d trimesh cadquery-ocp
 
       - name: Build native C++17 Omega Geometry kernel
         run: |
@@ -34,16 +34,22 @@ jobs:
       - name: Test Rust omega-geometry-rs foundation crate (ADR-001)
         run: cargo test --manifest-path rust/omega-geometry-rs/Cargo.toml
 
-      - name: Run 96-test conformance suite
+      - name: Run full conformance & property suite (Manifold, OCCT, Trimesh oracles)
         run: python3 -m unittest tests/test_conformance.py -v
 
-      - name: Verify CLI export, STEP, BOM, interference, metrology, and goal-seek gates
+      - name: Verify CLI export, analytic OCCT STEP, rigged GLB, BOM, interference, metrology, and goal-seek gates
         run: |
           mkdir -p build
           python3 -m formalang export examples/modular_enclosure_assembly.forma --format glb --out build/modular.glb
           python3 -m formalang validate build/modular.glb --json
+          python3 -m formalang export examples/flange.forma --format step --prefer-occt --out build/flange_occt.step
+          python3 -m formalang validate build/flange_occt.step --json
           python3 -m formalang export examples/modular_enclosure_assembly.forma --format step --out build/modular.step
           python3 -m formalang validate build/modular.step --json
+          python3 -m formalang domain human --out build/human.glb --json
+          python3 -m formalang validate build/human.glb --json
+          python3 -m formalang domain fish --out build/fish.glb --json
+          python3 -m formalang validate build/fish.glb --json
           python3 -m formalang bom examples/modular_enclosure_assembly.forma --format csv --out build/modular_bom.csv
           python3 -m formalang check-interference examples/modular_enclosure_assembly.forma --json
           python3 -m formalang metrology examples/modular_enclosure_assembly.forma --json

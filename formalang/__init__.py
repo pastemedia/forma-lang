@@ -1,4 +1,4 @@
-"""FormaLang v1.2.0 — AI-native declarative, typed, parametric 3D modelling language."""
+"""FormaLang v1.3.0 — AI-native declarative, typed, parametric 3D modelling language."""
 
 from .diagnostics import Diagnostic, ExitCode, FormaError, GeometryError, ParseError, ResourceLimitError, TypeAndSemaError
 from .domains import (
@@ -26,25 +26,37 @@ from .implicit import (
 )
 from .mcp_server import FormaMCPServer
 from .ai_sdk import FormaAgentSDK, export_agent_tool_schemas
-from .bom import bom_to_csv, check_assembly_interference, generate_bom
+from .bom import bom_to_csv, check_assembly_interference, effective_density_g_cm3, generate_bom, slot_face_areas_m2
 from .drawing import export_drawing_dxf, export_drawing_svg, validate_dxf
-from .brep_adapter import compute_precision_metrology, detect_occt_backend, occt_export_analytic_step
+from .brep_adapter import (
+    OCCT_SUPPORTED_OPS,
+    compute_precision_metrology,
+    detect_occt_backend,
+    occt_build_shape,
+    occt_export_analytic_step,
+    occt_last_fallback_reason,
+    occt_shape_volume_m3,
+)
 from .export import export_glb, export_obj, export_step, export_stl, pack_formapack, validate_glb, validate_step, verify_formapack
 from .fir import FIRDocument, FIRNode
 from .geometry import GeometryBudget, IndexedMesh, detect_csg_backend, validate_mesh
 from .patch import PatchPreview, preview_patch, source_revision_id
 from .preview import generate_html_preview
 from .rigging import (
+    DEFAULT_ROTATION_LIMITS_DEG,
     Joint,
     MorphTarget,
     RiggedAsset,
+    apply_default_rotation_limits,
     bird_skeleton,
     build_rigged_asset,
     compute_distance_skin_weights,
+    compute_joint_skinning_matrices,
     compute_swim_wave_morph,
     export_rigged_glb,
     fish_spine_skeleton,
     humanoid_skeleton,
+    pose_skinned_vertices,
     quadruped_skeleton,
 )
 from .surface import (
@@ -64,7 +76,7 @@ from .sema import SemanticCompiler
 from .studio import FormaStudioSession, create_studio_server, generate_standalone_studio_html
 from .syntax import format_document, parse_source
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 __all__ = [
     "__version__",
     "Diagnostic",
@@ -94,12 +106,18 @@ __all__ = [
     "FormaMCPServer",
     "FormaAgentSDK",
     "export_agent_tool_schemas",
+    "OCCT_SUPPORTED_OPS",
     "compute_precision_metrology",
     "detect_occt_backend",
+    "occt_build_shape",
     "occt_export_analytic_step",
+    "occt_last_fallback_reason",
+    "occt_shape_volume_m3",
     "bom_to_csv",
     "check_assembly_interference",
+    "effective_density_g_cm3",
     "generate_bom",
+    "slot_face_areas_m2",
     "export_drawing_svg",
     "export_drawing_dxf",
     "validate_dxf",
@@ -131,15 +149,19 @@ __all__ = [
     "make_feather_blade",
     "make_fusiform_loft",
     "make_fin_blade",
+    "DEFAULT_ROTATION_LIMITS_DEG",
     "Joint",
     "MorphTarget",
     "RiggedAsset",
+    "apply_default_rotation_limits",
     "humanoid_skeleton",
     "quadruped_skeleton",
     "bird_skeleton",
     "fish_spine_skeleton",
     "compute_distance_skin_weights",
+    "compute_joint_skinning_matrices",
     "compute_swim_wave_morph",
+    "pose_skinned_vertices",
     "build_rigged_asset",
     "export_rigged_glb",
     "unwrap_grain_aligned_box_uvs",

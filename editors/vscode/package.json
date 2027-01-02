@@ -2,7 +2,7 @@
   "name": "formalang-vscode",
   "displayName": "FormaLang (Parametric 3D)",
   "description": "Syntax highlighting, LSP diagnostics/hover/completion/formatting, and FormaStudio commands for FormaLang (.forma).",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "omega-geometry",
   "license": "MIT",
   "engines": {

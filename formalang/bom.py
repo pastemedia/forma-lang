@@ -55,6 +55,46 @@ def _mesh_primary_slot(mesh: IndexedMesh) -> str:
     return "default"
 
 
+def slot_face_areas_m2(mesh: IndexedMesh) -> Dict[str, float]:
+    """Surface area (m^2) per material slot, computed from face_slots."""
+    out: Dict[str, float] = {}
+    if len(mesh.slot_names) == 0 or len(mesh.face_slots) != len(mesh.indices) or len(mesh.indices) == 0:
+        return out
+    v = mesh.vertices.astype(np.float64)
+    tri = mesh.indices.astype(np.int64)
+    tri_areas = 0.5 * np.linalg.norm(np.cross(v[tri[:, 1]] - v[tri[:, 0]], v[tri[:, 2]] - v[tri[:, 0]]), axis=1)
+    for s_idx, s_name in enumerate(mesh.slot_names):
+        mask = mesh.face_slots == s_idx
+        if np.any(mask):
+            out[s_name] = out.get(s_name, 0.0) + float(np.sum(tri_areas[mask]))
+    return out
+
+
+def effective_density_g_cm3(mesh: IndexedMesh, overrides: Dict[str, float] | None = None) -> Tuple[float, str]:
+    """Return (density g/cm^3, mass_model) for a part.
+
+    Single-material parts are exact ("single_slot"). Parts whose faces carry several material slots (e.g. the
+    result of a CSG union of a steel and a wood solid) no longer retain the per-material sub-volumes, so the
+    density is estimated by weighting each slot's density by its share of boundary area
+    ("area_weighted_slot_estimate"). Supply per-part overrides or model materials as separate parts for exact mass.
+    """
+    ov = {k.lower(): float(v) for k, v in (overrides or {}).items()}
+
+    def dens(slot: str) -> float:
+        return ov.get(slot.lower(), _density_for_slot(slot))
+
+    if mesh.name and mesh.name.lower() in ov:
+        return ov[mesh.name.lower()], "part_override"
+    areas = slot_face_areas_m2(mesh)
+    if len(areas) <= 1:
+        slot = next(iter(areas)) if areas else _mesh_primary_slot(mesh)
+        return dens(slot), "single_slot"
+    total = sum(areas.values())
+    if total <= 0.0:
+        return dens(_mesh_primary_slot(mesh)), "single_slot"
+    return sum(dens(sn) * a for sn, a in areas.items()) / total, "area_weighted_slot_estimate"
+
+
 def generate_bom(
     report: EvaluationReport,
     density_overrides: Dict[str, float] | None = None,
@@ -76,7 +116,7 @@ def generate_bom(
         vol_cm3 = topo.signed_volume * 1e6
         area_cm2 = topo.surface_area * 1e4
         slot = _mesh_primary_slot(mesh)
-        density = overrides.get(slot.lower(), _density_for_slot(slot))
+        density, mass_model = effective_density_g_cm3(mesh, overrides)
         mass_g = vol_cm3 * density
 
         total_vol_cm3 += vol_cm3
@@ -86,17 +126,7 @@ def generate_bom(
             all_watertight = False
 
         # Per-slot surface area breakdown for multi-material transparency
-        slot_areas_cm2: Dict[str, float] = {}
-        if len(mesh.slot_names) > 0 and len(mesh.face_slots) == len(mesh.indices):
-            v = mesh.vertices.astype(np.float64)
-            tri = mesh.indices.astype(np.int64)
-            tri_areas_m2 = 0.5 * np.linalg.norm(
-                np.cross(v[tri[:, 1]] - v[tri[:, 0]], v[tri[:, 2]] - v[tri[:, 0]]), axis=1
-            )
-            for s_idx, s_name in enumerate(mesh.slot_names):
-                mask = mesh.face_slots == s_idx
-                if np.any(mask):
-                    slot_areas_cm2[s_name] = round(float(np.sum(tri_areas_m2[mask]) * 1e4), 4)
+        slot_areas_cm2 = {k: round(a * 1e4, 4) for k, a in slot_face_areas_m2(mesh).items()}
 
         items.append(
             {
@@ -113,7 +143,8 @@ def generate_bom(
                 "mass_g": round(float(mass_g), 3),
                 "triangles": int(len(mesh.indices)),
                 "watertight": bool(topo.is_watertight),
-                "multi_slot_approximation": bool(len(set(mesh.slot_names)) > 1),
+                "multi_slot_approximation": mass_model == "area_weighted_slot_estimate",
+                "mass_model": mass_model,
             }
         )
 

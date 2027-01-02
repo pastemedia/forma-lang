@@ -40,7 +40,18 @@ BUILTIN_DOCS: Dict[str, str] = {
     "difference": "`difference(a: MeshSolid, b: MeshSolid) -> MeshSolid`\nCSG Boolean difference (a - b).",
     "intersect": "`intersect(a: MeshSolid, b: MeshSolid) -> MeshSolid`\nCSG Boolean intersection.",
     "uv_unwrap": "`uv_unwrap(shape[, scale: length]) -> same`\nBox/triplanar TEXCOORD_0 UV projection.",
+    "grain_uv": "`grain_uv(shape[, tile_size: length]) -> same`\nGrain-aligned box UV projection aligned to dominant part axis.",
     "simplify": "`simplify(mesh, ratio: scalar) -> Mesh`\nLOD vertex-clustering reduction with error bound.",
+    "airfoil_wing": "`airfoil_wing(span: length, root_chord: length, tip_chord: length, sweep_back: length, dihedral: length) -> MeshSolid`\nSwept NACA 4-digit airfoil wing solid.",
+    "feather_blade": "`feather_blade(length: length, width: length, thickness: length, camber: length) -> MeshSolid`\nCambered organic feather vane solid.",
+    "fusiform": "`fusiform(length: length, max_width: length, max_height: length, stations: int) -> MeshSolid`\nStreamlined biological fusiform lofted body.",
+    "fin_blade": "`fin_blade(base_length: length, height: length, thickness: length, sweep: length) -> MeshSolid`\nTapered aquatic dorsal/pectoral/caudal fin solid.",
+    "human_figure": "`human_figure(height: length[, build: scalar, resolution: int]) -> Mesh`\nParametric anthropometric human figure mesh.",
+    "quadruped_figure": "`quadruped_figure(body_length: length, hip_height: length[, resolution: int]) -> Mesh`\nParametric smooth-blended quadruped animal mesh.",
+    "bird_figure": "`bird_figure(body_length: length, wing_span: length[, feather_count: int]) -> Mesh`\nStreamlined bird figure with airfoil wings and feather array.",
+    "fish_figure": "`fish_figure(length: length, body_height: length) -> Mesh`\nStreamlined fusiform fish figure with fins and axial UVs.",
+    "armchair": "`armchair(width: length, depth: length, height: length) -> Group`\nErgonomic designer armchair assembly with grain-aligned UVs.",
+    "sports_coupe": "`sports_coupe(length: length, width: length, height: length) -> Group`\nAerodynamic sports coupe assembly with cabin and wheel groups.",
     "heightfield": "`heightfield(w, d, max_h, rows, cols, seed) -> MeshSolid`\nDeterministic seeded terrain tile.",
 }
 
@@ -108,7 +119,7 @@ class FormaLSPServer:
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
-                        "serverInfo": {"name": "forma-lsp", "version": "1.2.0"},
+                        "serverInfo": {"name": "forma-lsp", "version": "1.3.0"},
                         "capabilities": {
                             "textDocumentSync": 1,  # Full sync
                             "hoverProvider": True,

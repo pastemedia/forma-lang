@@ -51,13 +51,64 @@ class RiggedAsset:
     skinning_mode: str = "dqs"  # "dqs" (dual-quaternion) | "lbs" (linear blend skinning)
 
 
+# --- Default anatomical single-axis flexion limits (degrees), keyed by ik_role stem ---
+
+DEFAULT_ROTATION_LIMITS_DEG: Dict[str, Tuple[float, float]] = {
+    "spine": (-30.0, 45.0),
+    "chest": (-20.0, 30.0),
+    "neck": (-60.0, 70.0),
+    "head": (-45.0, 45.0),
+    "clavicle": (-15.0, 30.0),
+    "arm": (-60.0, 180.0),
+    "elbow": (0.0, 150.0),
+    "hand": (-70.0, 80.0),
+    "hip": (-30.0, 120.0),
+    "knee": (0.0, 140.0),
+    "foot": (-45.0, 20.0),
+    "tail": (-60.0, 60.0),
+    "tail_tip": (-75.0, 75.0),
+    "leg": (-50.0, 110.0),
+    "paw": (-60.0, 60.0),
+    "wing": (-80.0, 90.0),
+    "caudal": (-45.0, 45.0),
+}
+
+
+def _role_stem(role: str) -> str:
+    r = role
+    for suf in ("_L", "_R", "_FL", "_FR", "_BL", "_BR"):
+        if r.endswith(suf):
+            r = r[: -len(suf)]
+            break
+    if r.startswith("wing_"):
+        return {"root": "wing", "mid": "elbow", "tip": "hand"}.get(r.rsplit("_", 1)[-1], "wing")
+    if r.startswith("spine_"):
+        return "fish_spine"
+    return r
+
+
+def apply_default_rotation_limits(joints: List[Joint]) -> List[Joint]:
+    """Populate rotation_limits_deg from DEFAULT_ROTATION_LIMITS_DEG for joints that do not set one (root stays free)."""
+    out: List[Joint] = []
+    for j in joints:
+        if j.rotation_limits_deg is not None or j.parent < 0:
+            out.append(j)
+            continue
+        stem = _role_stem(j.ik_role)
+        lim = DEFAULT_ROTATION_LIMITS_DEG.get(stem)
+        if lim is None and stem == "fish_spine":
+            lim = (-35.0, 35.0)
+        out.append(Joint(j.name, j.parent, j.position_m, j.ik_role, lim) if lim is not None else j)
+    return out
+
+
 # --- Standard Anatomical Skeleton Templates (Z-up, +Y forward, SI metres) ---
 
 def humanoid_skeleton(height_m: float = 1.75) -> List[Joint]:
     h = float(height_m)
     if h <= 0.1:
         raise GeometryError("E3601", f"humanoid_skeleton height must be > 0.1m, got {h}")
-    return [
+    return apply_default_rotation_limits([
         Joint("pelvis", -1, (0.0, 0.0, 0.53 * h), ik_role="root"),
         Joint("spine", 0, (0.0, 0.0, 0.62 * h), ik_role="spine"),
         Joint("chest", 1, (0.0, 0.0, 0.76 * h), ik_role="chest"),
@@ -77,13 +128,13 @@ def humanoid_skeleton(height_m: float = 1.75) -> List[Joint]:
         Joint("thigh_R", 0, (0.095 * h, 0.0, 0.50 * h), ik_role="hip_R"),
         Joint("shin_R", 16, (0.095 * h, 0.0, 0.27 * h), ik_role="knee_R"),
         Joint("foot_R", 17, (0.095 * h, 0.0, 0.04 * h), ik_role="foot_R"),
-    ]
+    ])
 
 
 def quadruped_skeleton(body_length_m: float = 0.70, hip_height_m: float = 0.36) -> List[Joint]:
     L = float(body_length_m)
     H = float(hip_height_m)
-    return [
+    return apply_default_rotation_limits([
         Joint("root", -1, (0.0, 0.0, H), ik_role="root"),
         Joint("spine", 0, (0.0, 0.14 * L, H * 1.02), ik_role="spine"),
         Joint("chest", 1, (0.0, 0.30 * L, H * 1.00), ik_role="chest"),
@@ -99,13 +150,13 @@ def quadruped_skeleton(body_length_m: float = 0.70, hip_height_m: float = 0.36) 
         Joint("hind_paw_L", 11, (-0.11 * L, -0.20 * L, 0.02), ik_role="paw_BL"),
         Joint("hind_leg_R", 0, (0.11 * L, -0.20 * L, H * 0.86), ik_role="leg_BR"),
         Joint("hind_paw_R", 13, (0.11 * L, -0.20 * L, 0.02), ik_role="paw_BR"),
-    ]
+    ])
 
 
 def bird_skeleton(body_length_m: float = 0.36, wing_span_m: float = 0.96) -> List[Joint]:
     L = float(body_length_m)
     S = float(wing_span_m) * 0.5
-    return [
+    return apply_default_rotation_limits([
         Joint("pelvis", -1, (0.0, -0.05 * L, 0.0), ik_role="root"),
         Joint("chest", 0, (0.0, 0.16 * L, 0.02 * L), ik_role="chest"),
         Joint("neck", 1, (0.0, 0.34 * L, 0.06 * L), ik_role="neck"),
@@ -117,7 +168,7 @@ def bird_skeleton(body_length_m: float = 0.36, wing_span_m: float = 0.96) -> Lis
         Joint("wing_shoulder_R", 1, (0.10 * S, 0.16 * L, 0.04 * L), ik_role="wing_R_root"),
         Joint("wing_elbow_R", 8, (0.48 * S, 0.08 * L, 0.06 * L), ik_role="wing_R_mid"),
         Joint("wing_wrist_R", 9, (0.88 * S, -0.06 * L, 0.07 * L), ik_role="wing_R_tip"),
-    ]
+    ])
 
 
 def fish_spine_skeleton(length_m: float = 0.60, segments: int = 6) -> List[Joint]:
@@ -129,7 +180,7 @@ def fish_spine_skeleton(length_m: float = 0.60, segments: int = 6) -> List[Joint
         y = (0.42 - 0.92 * u) * L  # Head (+Y) -> tail (-Y)
         role = "head" if i == 0 else ("caudal" if i == segs - 1 else f"spine_{i}")
         joints.append(Joint(name=role, parent=i - 1, position_m=(0.0, y, 0.0), ik_role=role))
-    return joints
+    return apply_default_rotation_limits(joints)
 
 
 # --- Skin Weighting & Morph Target Generators ---
@@ -209,6 +260,142 @@ def build_rigged_asset(
         vertex_normals=vertex_normals,
         skinning_mode=skinning_mode,
     )
+
+
+# --- CPU Posing: Linear Blend Skinning (LBS) and Dual-Quaternion Skinning (DQS) ---
+
+
+def _axis_angle_matrix(axis: Sequence[float], angle_rad: float) -> np.ndarray:
+    a = np.asarray(axis, dtype=np.float64)
+    n = float(np.linalg.norm(a))
+    if n < 1e-12:
+        raise GeometryError("E3610", "pose rotation axis must be non-zero")
+    x, y, z = a / n
+    c, s_ = math.cos(angle_rad), math.sin(angle_rad)
+    C = 1.0 - c
+    return np.array(
+        [
+            [c + x * x * C, x * y * C - z * s_, x * z * C + y * s_],
+            [y * x * C + z * s_, c + y * y * C, y * z * C - x * s_],
+            [z * x * C - y * s_, z * y * C + x * s_, c + z * z * C],
+        ],
+        dtype=np.float64,
+    )
+
+
+def compute_joint_skinning_matrices(
+    joints: Sequence[Joint],
+    pose: Dict[str, Tuple[Sequence[float], float]],
+    enforce_limits: bool = True,
+) -> Tuple[np.ndarray, Dict[str, float]]:
+    """Forward kinematics: pose maps joint name -> (axis, angle_deg) local rotation about the joint's rest pivot.
+
+    Joints have identity bind orientation, so each skinning matrix is parent_skin @ (T(p) R T(-p)).
+    Returns ((J, 4, 4) skinning matrices, {joint: applied_angle_deg}) with angles clamped to rotation_limits_deg.
+    """
+    names = [j.name for j in joints]
+    unknown = sorted(set(pose) - set(names))
+    if unknown:
+        raise GeometryError("E3611", f"pose references unknown joints: {unknown}")
+    mats = np.zeros((len(joints), 4, 4), dtype=np.float64)
+    applied: Dict[str, float] = {}
+    for i, j in enumerate(joints):
+        if j.parent >= i:
+            raise GeometryError("E3612", f"joint '{j.name}' parent index must precede it (topological order)")
+        local = np.eye(4)
+        if j.name in pose:
+            axis, ang_deg = pose[j.name]
+            ang = float(ang_deg)
+            if enforce_limits and j.rotation_limits_deg is not None:
+                ang = min(max(ang, j.rotation_limits_deg[0]), j.rotation_limits_deg[1])
+            applied[j.name] = ang
+            R = _axis_angle_matrix(axis, math.radians(ang))
+            p = np.asarray(j.position_m, dtype=np.float64)
+            local[:3, :3] = R
+            local[:3, 3] = p - R @ p
+        mats[i] = local if j.parent < 0 else mats[j.parent] @ local
+    return mats, applied
+
+
+def _mat_to_dual_quat(m: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    R, t = m[:3, :3], m[:3, 3]
+    tr = R[0, 0] + R[1, 1] + R[2, 2]
+    if tr > 0.0:
+        S = math.sqrt(tr + 1.0) * 2.0
+        q = np.array([0.25 * S, (R[2, 1] - R[1, 2]) / S, (R[0, 2] - R[2, 0]) / S, (R[1, 0] - R[0, 1]) / S])
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        S = math.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2.0
+        q = np.array([(R[2, 1] - R[1, 2]) / S, 0.25 * S, (R[0, 1] + R[1, 0]) / S, (R[0, 2] + R[2, 0]) / S])
+    elif R[1, 1] > R[2, 2]:
+        S = math.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2.0
+        q = np.array([(R[0, 2] - R[2, 0]) / S, (R[0, 1] + R[1, 0]) / S, 0.25 * S, (R[1, 2] + R[2, 1]) / S])
+    else:
+        S = math.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2.0
+        q = np.array([(R[1, 0] - R[0, 1]) / S, (R[0, 2] + R[2, 0]) / S, (R[1, 2] + R[2, 1]) / S, 0.25 * S])
+    q = q / np.linalg.norm(q)
+    tq = np.array([0.0, t[0], t[1], t[2]])
+    return q, 0.5 * _qmul(tq, q)
+
+
+def _qmul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    w1, x1, y1, z1 = a[..., 0], a[..., 1], a[..., 2], a[..., 3]
+    w2, x2, y2, z2 = b[..., 0], b[..., 1], b[..., 2], b[..., 3]
+    return np.stack(
+        [
+            w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+            w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+        ],
+        axis=-1,
+    )
+
+
+def pose_skinned_vertices(
+    asset: RiggedAsset,
+    pose: Dict[str, Tuple[Sequence[float], float]],
+    mode: Optional[str] = None,
+    enforce_limits: bool = True,
+) -> np.ndarray:
+    """Deform the asset's rest vertices by a pose using LBS or DQS (Kavan et al. 2007); returns (V, 3) Z-up metres.
+
+    DQS avoids the LBS "candy-wrapper" volume collapse under twist. glTF runtimes always skin with LBS; use this
+    for FormaLang-side previews, interference checks in pose, or baking posed meshes/morph targets.
+    """
+    mode = (mode or asset.skinning_mode).lower()
+    if mode not in ("lbs", "dqs"):
+        raise GeometryError("E3613", f"skinning mode must be 'lbs' or 'dqs', got {mode!r}")
+    mats, _ = compute_joint_skinning_matrices(asset.joints, pose, enforce_limits=enforce_limits)
+    v = np.asarray(asset.mesh.vertices, dtype=np.float64)
+    J = asset.skin_joints.astype(np.int64)
+    W = asset.skin_weights.astype(np.float64)
+    if mode == "lbs":
+        vh = np.concatenate([v, np.ones((len(v), 1))], axis=1)
+        out = np.zeros_like(v)
+        for k in range(4):
+            Mk = mats[J[:, k]]  # (V, 4, 4)
+            out += W[:, k : k + 1] * np.einsum("vij,vj->vi", Mk, vh)[:, :3]
+        return out
+    dq = [_mat_to_dual_quat(m) for m in mats]
+    q0 = np.array([d[0] for d in dq])
+    qe = np.array([d[1] for d in dq])
+    r0 = q0[J[:, 0]]
+    b0 = np.zeros((len(v), 4))
+    be = np.zeros((len(v), 4))
+    for k in range(4):
+        qk, ek = q0[J[:, k]], qe[J[:, k]]
+        sign = np.where(np.sum(qk * r0, axis=1, keepdims=True) < 0.0, -1.0, 1.0)  # shortest-arc antipodality
+        b0 += W[:, k : k + 1] * sign * qk
+        be += W[:, k : k + 1] * sign * ek
+    nrm = np.linalg.norm(b0, axis=1, keepdims=True)
+    b0 /= np.maximum(nrm, 1e-12)
+    be /= np.maximum(nrm, 1e-12)
+    w, xyz = b0[:, :1], b0[:, 1:]
+    # Rotate: v' = v + 2 xyz x (xyz x v + w v)
+    rv = v + 2.0 * np.cross(xyz, np.cross(xyz, v) + w * v)
+    conj = b0 * np.array([1.0, -1.0, -1.0, -1.0])
+    t = 2.0 * _qmul(be, conj)[:, 1:]
+    return rv + t
 
 
 # --- glTF 2.0 Rigged GLB Exporter (skins + JOINTS_0 + WEIGHTS_0 + morph targets) ---
@@ -381,7 +568,7 @@ def export_rigged_glb(asset: RiggedAsset, out_path: Path) -> Path:
     gltf: Dict[str, Any] = {
         "asset": {
             "version": "2.0",
-            "generator": "FormaLang v1.2.0 FormaRig",
+            "generator": "FormaLang v1.3.0 FormaRig",
             "extras": {
                 "kine_contract": "omega.kine.rig/1.1",
                 "skinning_mode": asset.skinning_mode,

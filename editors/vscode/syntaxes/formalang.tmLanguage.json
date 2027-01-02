@@ -47,7 +47,7 @@
       "patterns": [
         {
           "name": "support.function.formalang",
-          "match": "\\b(box|sphere|cylinder|polygon|rounded_rect|bezier_profile|fillet_profile|svg_profile|extrude|revolve|sweep|loft|bevel|subdivide|twist|taper|shell|align_socket|move|rotate|scale|mirror|linear_array|radial_array|group|union|difference|intersect|uv_unwrap|simplify|heightfield)\\b"
+          "match": "\\b(box|sphere|cylinder|polygon|rounded_rect|bezier_profile|fillet_profile|svg_profile|extrude|revolve|sweep|loft|bevel|subdivide|twist|taper|shell|align_socket|move|rotate|scale|mirror|linear_array|radial_array|group|union|difference|intersect|uv_unwrap|grain_uv|simplify|airfoil_wing|feather_blade|fusiform|fin_blade|human_figure|quadruped_figure|bird_figure|fish_figure|armchair|sports_coupe|heightfield)\\b"
         }
       ]
     },

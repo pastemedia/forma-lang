@@ -90,12 +90,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_comp.add_argument("--out", type=Path, required=True)
     p_comp.add_argument("--json", action="store_true")
 
-    p_exp = sub.add_parser("export", help="Compile, evaluate, and export 3D asset (glb, obj, stl)")
+    p_exp = sub.add_parser("export", help="Compile, evaluate, and export 3D asset (glb, obj, stl, step)")
     p_exp.add_argument("file", type=Path)
     p_exp.add_argument("--entry", default=None)
     p_exp.add_argument("--format", choices=["glb", "obj", "stl", "step"], default="glb")
     p_exp.add_argument("--out", type=Path, required=True)
     p_exp.add_argument("--max-triangles", type=int, default=1_000_000)
+    p_exp.add_argument("--prefer-occt", action="store_true", help="Prefer analytic Open CASCADE B-Rep for STEP when OCP is installed")
     p_exp.add_argument("--json", action="store_true")
 
     p_insp = sub.add_parser("inspect", help="Inspect a compiled .fir file")
@@ -177,9 +178,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_dom.add_argument("--out", type=Path, required=True)
     p_dom.add_argument("--json", action="store_true")
 
-    sub.add_parser("lsp", help="Start FormaLang v1.2.0 JSON-RPC Language Server over stdio")
+    sub.add_parser("lsp", help="Start FormaLang v1.3.0 JSON-RPC Language Server over stdio")
     sub.add_parser("mcp", help="Start FormaLang JSON-RPC 2.0 MCP tool server over stdio")
-    p_studio = sub.add_parser("studio", help="Start FormaStudio v1.2.0 loopback live editor or export standalone HTML")
+    p_studio = sub.add_parser("studio", help="Start FormaStudio v1.3.0 loopback live editor or export standalone HTML")
     p_studio.add_argument("file", type=Path, nargs="?")
     p_studio.add_argument("--entry", default=None)
     p_studio.add_argument("--port", type=int, default=8765)
@@ -193,10 +194,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             proj.mkdir(parents=True, exist_ok=True)
             (proj / "table.forma").write_text(STARTER_TABLE, encoding="utf-8")
             (proj / "forma.project.json").write_text(
-                json.dumps({"name": args.name, "forma_version": "1.2.0", "entry": "table.forma"}, indent=2) + "\n",
+                json.dumps({"name": args.name, "forma_version": "1.3.0", "entry": "table.forma"}, indent=2) + "\n",
                 encoding="utf-8",
             )
-            print(f"Initialized FormaLang v1.2.0 project in {proj}/")
+            print(f"Initialized FormaLang v1.3.0 project in {proj}/")
             return int(ExitCode.OK)
 
         if args.cmd == "check":
@@ -239,7 +240,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out_p, side_p = export_stl(rep, args.out)
                 payload = {"status": "ok", "format": "stl", "output": str(out_p), "units_sidecar": str(side_p)}
             elif args.format == "step":
-                out_p = export_step(rep, args.out)
+                out_p = export_step(rep, args.out, prefer_occt=args.prefer_occt)
                 payload = {"status": "ok", "format": "step", "output": str(out_p), "summary": rep.to_summary_dict()}
             else:
                 return int(ExitCode.UNSUPPORTED_FORMAT_OR_BACKEND)
@@ -429,7 +430,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 build_sports_coupe,
             )
             from .eval import EvaluationReport
-            from .fir import FIRDocument
             from .geometry import compute_bounds
             from .rigging import export_rigged_glb
 
@@ -461,7 +461,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 parts = collect_meshes(built)
                 dummy_fir = FIRDocument(
                     schema_version="forma.ir/0.1",
-                    source_version="1.2.0",
+                    source_version="1.3.0",
                     model_name=built.name,
                     source_file="<domain>",
                     source_sha256="domain",

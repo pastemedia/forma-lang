@@ -42,7 +42,7 @@ from .types import (
     make_quantity,
 )
 
-SUPPORTED_VERSIONS = {"0.1", "0.1.0", "0.2", "0.2.0", "0.3", "0.3.0", "0.4", "0.4.0", "0.5", "0.5.0", "1.0", "1.0.0", "1.1", "1.1.0", "1.2", "1.2.0"}
+SUPPORTED_VERSIONS = {"0.1", "0.1.0", "0.2", "0.2.0", "0.3", "0.3.0", "0.4", "0.4.0", "0.5", "0.5.0", "1.0", "1.0.0", "1.1", "1.1.0", "1.2", "1.2.0", "1.3", "1.3.0"}
 MAX_ARRAY_COUNT = 1000
 
 
@@ -95,6 +95,18 @@ def validate_import_path(import_path: str, project_root: Path, span: SourceSpan)
     if not resolved.is_file():
         raise SecurityIOError("E5005", f"Imported file not found: '{import_path}'", span=span)
     return resolved
+
+
+# Domain asset builtins (formalang/domains.py) exposed as patchable FIR nodes:
+#   op -> ([(param, "length"|"scalar"|"int", required)], result TypeKind name, error code)
+DOMAIN_BUILTINS: Dict[str, Tuple[List[Tuple[str, str, bool]], str, str]] = {
+    "human_figure": ([("height", "length", True), ("build", "scalar", False), ("resolution", "int", False)], "MESH", "E2151"),
+    "quadruped_figure": ([("body_length", "length", True), ("hip_height", "length", True), ("resolution", "int", False)], "MESH", "E2152"),
+    "bird_figure": ([("body_length", "length", True), ("wing_span", "length", True), ("feather_count", "int", False)], "MESH", "E2153"),
+    "fish_figure": ([("length", "length", True), ("body_height", "length", True)], "MESH", "E2154"),
+    "armchair": ([("width", "length", True), ("depth", "length", True), ("height", "length", True)], "GROUP", "E2155"),
+    "sports_coupe": ([("length", "length", True), ("width", "length", True), ("height", "length", True)], "GROUP", "E2156"),
+}
 
 
 class SemanticCompiler:
@@ -735,6 +747,29 @@ class SemanticCompiler:
                     call.span,
                     {},
                 )
+                return tv
+
+            if op in DOMAIN_BUILTINS:
+                spec_params, kind_name, code = DOMAIN_BUILTINS[op]
+                n_req = sum(1 for _, _, req in spec_params if req)
+                if not (n_req <= len(args) <= len(spec_params)):
+                    sig = ", ".join(f"{pn}: {pk}" + ("" if req else "?") for pn, pk, req in spec_params)
+                    raise TypeAndSemaError(code, f"{op}({sig}) got {len(args)} argument(s)", span=call.span, operation=op)
+                dparams: Dict[str, Any] = {}
+                for (pn, pk, _req), av in zip(spec_params, args):
+                    if pk == "length":
+                        dparams[pn] = _require_length(av, pn, op, call.span, positive=True)
+                    elif pk == "int":
+                        iv = av.as_int(call.span)
+                        if iv < 1:
+                            raise TypeAndSemaError(code, f"{op}() {pn} must be >= 1", span=call.span, operation=op)
+                        dparams[pn] = iv
+                    else:
+                        fv = av.as_float(call.span)
+                        if not (math.isfinite(fv) and fv > 0.0):
+                            raise TypeAndSemaError(code, f"{op}() {pn} must be a positive finite scalar", span=call.span, operation=op)
+                        dparams[pn] = fv
+                _, tv = add_fir_node(node_name, op, [], dparams, getattr(TypeKind, kind_name).value, call.span, {})
                 return tv
 
             if op == "heightfield":

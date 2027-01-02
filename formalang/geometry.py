@@ -1082,7 +1082,7 @@ def detect_csg_backend() -> Dict[str, Any]:
     if m3d is not None and forced in ("auto", "manifold", "manifold3d"):
         ver = ".".join(str(x) for x in m3d.version()) if hasattr(m3d, "version") else "unknown"
         return {"backend": "manifold3d", "version": ver, "precision": "f64", "fallback_available": _NATIVE_LIB is not None}
-    return {"backend": "omega_bsp_cpp", "version": "1.2.0", "precision": "f64", "fallback_available": False}
+    return {"backend": "omega_bsp_cpp", "version": "1.3.0", "precision": "f64", "fallback_available": False}
 
 
 def _csg_boolean_manifold(

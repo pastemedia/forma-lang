@@ -250,6 +250,7 @@ def export_glb(report: EvaluationReport, out_path: Path, write_manifest: bool = 
 
 
 def validate_glb(glb_path: Path) -> Dict[str, Any]:
+    """Validate a binary glTF 2.0 (.glb) against Khronos glTF 2.0 structural, accessor, skinning, and morph rules."""
     data = glb_path.read_bytes()
     errors: List[str] = []
     if len(data) < 20:
@@ -274,46 +275,191 @@ def validate_glb(glb_path: Path) -> Dict[str, Any]:
         errors.append("Invalid or unaligned BIN chunk")
     bin_data = data[json_end + 8 : json_end + 8 + bin_len]
 
+    buffers = doc.get("buffers", [])
+    if not buffers or int(buffers[0].get("byteLength", -1)) > len(bin_data):
+        errors.append("Buffer 0 byteLength missing or exceeds BIN chunk")
+
     bvs = doc.get("bufferViews", [])
+    for bi, bv in enumerate(bvs):
+        bo = int(bv.get("byteOffset", 0))
+        bl = int(bv.get("byteLength", -1))
+        if bo < 0 or bl < 0 or bo + bl > len(bin_data):
+            errors.append(f"bufferView[{bi}] out of BIN bounds")
+
+    # Node hierarchy: Khronos glTF 2.0 requires disjoint trees (no cycles, at most one parent per node)
+    nodes = doc.get("nodes", [])
+    parent_count = [0] * len(nodes)
+    for ni, nd in enumerate(nodes):
+        for ch in nd.get("children", []):
+            if not isinstance(ch, int) or ch < 0 or ch >= len(nodes):
+                errors.append(f"node[{ni}] has out-of-range child {ch}")
+            else:
+                parent_count[ch] += 1
+                if parent_count[ch] > 1:
+                    errors.append(f"node[{ch}] has multiple parents (violates glTF disjoint tree rule)")
+    visited = [0] * len(nodes)  # 0=unvisited, 1=visiting, 2=done
+
+    def _dfs(u: int) -> None:
+        visited[u] = 1
+        for ch in nodes[u].get("children", []):
+            if isinstance(ch, int) and 0 <= ch < len(nodes):
+                if visited[ch] == 1:
+                    errors.append(f"Cycle detected in glTF node hierarchy at node[{ch}]")
+                elif visited[ch] == 0:
+                    _dfs(ch)
+        visited[u] = 2
+
+    for ni in range(len(nodes)):
+        if visited[ni] == 0:
+            _dfs(ni)
+
     accs = doc.get("accessors", [])
+    skins = doc.get("skins", [])
+    joint_counts_per_skin: List[int] = []
+    for si, sk in enumerate(skins):
+        jlist = sk.get("joints", [])
+        if not jlist:
+            errors.append(f"skin[{si}] has empty joints array")
+        for jn in jlist:
+            if not isinstance(jn, int) or jn < 0 or jn >= len(nodes):
+                errors.append(f"skin[{si}] references invalid joint node {jn}")
+        if "skeleton" in sk and (not isinstance(sk["skeleton"], int) or not (0 <= sk["skeleton"] < len(nodes))):
+            errors.append(f"skin[{si}] has invalid skeleton root node")
+        if "inverseBindMatrices" in sk:
+            ibm_acc = accs[sk["inverseBindMatrices"]]
+            ibm_bv = bvs[ibm_acc["bufferView"]]
+            if "target" in ibm_bv:
+                errors.append(f"skin[{si}] inverseBindMatrices bufferView must not define GPU target")
+            if ibm_acc.get("type") != "MAT4" or ibm_acc.get("componentType") != 5126 or ibm_acc.get("count") != len(jlist):
+                errors.append(f"skin[{si}] inverseBindMatrices accessor must be FLOAT MAT4 of count {len(jlist)}")
+            else:
+                raw_ibm = bin_data[ibm_bv.get("byteOffset", 0) : ibm_bv.get("byteOffset", 0) + ibm_bv["byteLength"]]
+                mats = np.frombuffer(raw_ibm, dtype=np.float32).reshape(-1, 4, 4)
+                if len(mats) != len(jlist) or not np.all(np.isfinite(mats)):
+                    errors.append(f"skin[{si}] inverseBindMatrices contains non-finite values")
+        joint_counts_per_skin.append(len(jlist))
+
+    # Map mesh index -> skin index if bound on a node
+    mesh_to_skin: Dict[int, int] = {}
+    for ni, nd in enumerate(nodes):
+        if "skin" in nd:
+            if "mesh" not in nd or not (0 <= int(nd["skin"]) < len(skins)):
+                errors.append(f"node[{ni}] has skin without valid mesh or skin index")
+            else:
+                mesh_to_skin[int(nd["mesh"])] = int(nd["skin"])
+
     global_min = np.array([np.inf, np.inf, np.inf], dtype=np.float64)
     global_max = np.array([-np.inf, -np.inf, -np.inf], dtype=np.float64)
     total_tris = 0
     has_uvs = False
+    has_normals = False
+    morph_target_count = 0
 
-    for m in doc.get("meshes", []):
-        for prim in m.get("primitives", []):
+    for mi, m in enumerate(doc.get("meshes", [])):
+        bound_joints = joint_counts_per_skin[mesh_to_skin[mi]] if mi in mesh_to_skin else None
+        for pi, prim in enumerate(m.get("primitives", [])):
             attrs = prim["attributes"]
-            if "TEXCOORD_0" in attrs:
-                has_uvs = True
             pos_acc = accs[attrs["POSITION"]]
             pos_bv = bvs[pos_acc["bufferView"]]
-            raw_pos = bin_data[pos_bv["byteOffset"] : pos_bv["byteOffset"] + pos_bv["byteLength"]]
+            if pos_bv.get("byteOffset", 0) % 4 != 0:
+                errors.append(f"mesh[{mi}].prim[{pi}] POSITION bufferView not 4-byte aligned")
+            raw_pos = bin_data[pos_bv.get("byteOffset", 0) : pos_bv.get("byteOffset", 0) + pos_bv["byteLength"]]
             arr = np.frombuffer(raw_pos, dtype=np.float32).reshape(-1, 3)
-            if len(arr) != pos_acc["count"] or not np.all(np.isfinite(arr)):
+            v_count = pos_acc["count"]
+            if len(arr) != v_count or not np.all(np.isfinite(arr)):
                 errors.append("Invalid POSITION accessor data")
-            mn, mx = arr.min(axis=0), arr.max(axis=0)
-            if not np.allclose(mn, pos_acc["min"], atol=1e-5) or not np.allclose(mx, pos_acc["max"], atol=1e-5):
-                errors.append("POSITION accessor min/max bounds mismatch")
-            global_min = np.minimum(global_min, mn)
-            global_max = np.maximum(global_max, mx)
+            if "min" not in pos_acc or "max" not in pos_acc:
+                errors.append("POSITION accessor missing required min/max")
+            else:
+                mn, mx = arr.min(axis=0), arr.max(axis=0)
+                if not np.allclose(mn, pos_acc["min"], atol=1e-5) or not np.allclose(mx, pos_acc["max"], atol=1e-5):
+                    errors.append("POSITION accessor min/max bounds mismatch")
+                global_min = np.minimum(global_min, mn)
+                global_max = np.maximum(global_max, mx)
+
+            if "NORMAL" in attrs:
+                has_normals = True
+                n_acc = accs[attrs["NORMAL"]]
+                n_bv = bvs[n_acc["bufferView"]]
+                narr = np.frombuffer(bin_data[n_bv.get("byteOffset", 0) : n_bv.get("byteOffset", 0) + n_bv["byteLength"]], dtype=np.float32).reshape(-1, 3)
+                if len(narr) != v_count or not np.all(np.isfinite(narr)):
+                    errors.append("Invalid NORMAL accessor data")
+                else:
+                    nlen = np.linalg.norm(narr, axis=1)
+                    if np.any(np.abs(nlen - 1.0) > 2e-2):
+                        errors.append("NORMAL accessor contains non-unit vectors")
+
+            if "TEXCOORD_0" in attrs:
+                has_uvs = True
+                uv_acc = accs[attrs["TEXCOORD_0"]]
+                uv_bv = bvs[uv_acc["bufferView"]]
+                uvarr = np.frombuffer(bin_data[uv_bv.get("byteOffset", 0) : uv_bv.get("byteOffset", 0) + uv_bv["byteLength"]], dtype=np.float32).reshape(-1, 2)
+                if len(uvarr) != v_count or not np.all(np.isfinite(uvarr)):
+                    errors.append("Invalid TEXCOORD_0 accessor data")
+
+            if "JOINTS_0" in attrs or "WEIGHTS_0" in attrs:
+                if "JOINTS_0" not in attrs or "WEIGHTS_0" not in attrs:
+                    errors.append("Skinned primitive must define both JOINTS_0 and WEIGHTS_0")
+                else:
+                    j_acc = accs[attrs["JOINTS_0"]]
+                    w_acc = accs[attrs["WEIGHTS_0"]]
+                    j_bv = bvs[j_acc["bufferView"]]
+                    w_bv = bvs[w_acc["bufferView"]]
+                    j_dt = np.uint16 if j_acc.get("componentType") == 5123 else (np.uint8 if j_acc.get("componentType") == 5121 else None)
+                    if j_dt is None or j_acc.get("type") != "VEC4" or j_acc.get("count") != v_count:
+                        errors.append("JOINTS_0 accessor must be UNSIGNED_BYTE/UNSIGNED_SHORT VEC4 matching vertex count")
+                    elif w_acc.get("componentType") != 5126 or w_acc.get("type") != "VEC4" or w_acc.get("count") != v_count:
+                        errors.append("WEIGHTS_0 accessor must be FLOAT VEC4 matching vertex count")
+                    else:
+                        jarr = np.frombuffer(bin_data[j_bv.get("byteOffset", 0) : j_bv.get("byteOffset", 0) + j_bv["byteLength"]], dtype=j_dt).reshape(-1, 4)
+                        warr = np.frombuffer(bin_data[w_bv.get("byteOffset", 0) : w_bv.get("byteOffset", 0) + w_bv["byteLength"]], dtype=np.float32).reshape(-1, 4)
+                        if not np.all(np.isfinite(warr)) or np.any(warr < -1e-6):
+                            errors.append("WEIGHTS_0 contains negative or non-finite weights")
+                        wsum = np.sum(warr, axis=1)
+                        if np.any(np.abs(wsum - 1.0) > 2e-3):
+                            errors.append("WEIGHTS_0 rows do not sum to 1.0 within glTF 2.0 tolerance")
+                        if bound_joints is not None:
+                            active_j = jarr[warr > 0.0]
+                            if len(active_j) > 0 and int(active_j.max()) >= bound_joints:
+                                errors.append("JOINTS_0 index out of range for bound skin")
+
+            targets = prim.get("targets", [])
+            if targets:
+                morph_target_count += len(targets)
+                if "weights" in m and len(m["weights"]) != len(targets):
+                    errors.append(f"mesh[{mi}] morph weights length != targets length")
+                for ti, tgt in enumerate(targets):
+                    if "POSITION" in tgt:
+                        t_acc = accs[tgt["POSITION"]]
+                        t_bv = bvs[t_acc["bufferView"]]
+                        tarr = np.frombuffer(bin_data[t_bv.get("byteOffset", 0) : t_bv.get("byteOffset", 0) + t_bv["byteLength"]], dtype=np.float32).reshape(-1, 3)
+                        if t_acc.get("type") != "VEC3" or len(tarr) != v_count or not np.all(np.isfinite(tarr)):
+                            errors.append(f"mesh[{mi}] morph target[{ti}] POSITION invalid")
+                        if "min" not in t_acc or "max" not in t_acc:
+                            errors.append(f"mesh[{mi}] morph target[{ti}] POSITION missing required min/max")
 
             idx_acc = accs[prim["indices"]]
             idx_bv = bvs[idx_acc["bufferView"]]
-            iarr = np.frombuffer(bin_data[idx_bv["byteOffset"] : idx_bv["byteOffset"] + idx_bv["byteLength"]], dtype=np.uint32)
-            if len(iarr) != idx_acc["count"] or len(iarr) % 3 != 0 or (len(iarr) > 0 and int(iarr.max()) >= len(arr)):
+            iarr = np.frombuffer(bin_data[idx_bv.get("byteOffset", 0) : idx_bv.get("byteOffset", 0) + idx_bv["byteLength"]], dtype=np.uint32)
+            if len(iarr) != idx_acc["count"] or len(iarr) % 3 != 0 or (len(iarr) > 0 and int(iarr.max()) >= v_count):
                 errors.append("Invalid index accessor")
             total_tris += len(iarr) // 3
 
+    asset_extras = doc.get("asset", {}).get("extras", {})
     return {
         "valid": len(errors) == 0,
         "errors": errors,
         "file_bytes": len(data),
-        "node_count": len(doc.get("nodes", [])),
+        "node_count": len(nodes),
         "mesh_count": len(doc.get("meshes", [])),
         "material_count": len(doc.get("materials", [])),
+        "skin_count": len(skins),
+        "joint_count": sum(joint_counts_per_skin),
+        "morph_target_count": morph_target_count,
         "total_triangles": total_tris,
         "has_uvs": has_uvs,
+        "has_normals": has_normals,
+        "kine_contract": asset_extras.get("kine_contract"),
         "delivery_bounds_y_up_m": {
             "min": [round(float(x), 6) for x in global_min],
             "max": [round(float(x), 6) for x in global_max],
@@ -491,8 +637,8 @@ def export_step(report: EvaluationReport, out_path: Path, prefer_occt: bool = Fa
     lines: List[str] = [
         "ISO-10303-21;",
         "HEADER;",
-        f"FILE_DESCRIPTION(('FormaLang v1.2.0 AP214 Faceted Mesh Export: {model_esc}'),'2;1');",
-        f"FILE_NAME('{file_esc}','2027-01-01T00:00:00',('FormaLang'),('Omega Geometry'),'FormaLang 1.2.0','FormaLang','');",
+        f"FILE_DESCRIPTION(('FormaLang v1.3.0 AP214 Faceted Mesh Export: {model_esc}'),'2;1');",
+        f"FILE_NAME('{file_esc}','2027-01-01T00:00:00',('FormaLang'),('Omega Geometry'),'FormaLang 1.3.0','FormaLang','');",
         "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",
         "ENDSEC;",
         "DATA;",
@@ -617,13 +763,50 @@ def export_step(report: EvaluationReport, out_path: Path, prefer_occt: bool = Fa
     return out_path
 
 
+def _split_step_statements(data_block: str) -> List[str]:
+    """Split an ISO-10303-21 DATA section into ';'-terminated statements, respecting '...' strings and /*...*/ comments."""
+    out: List[str] = []
+    buf: List[str] = []
+    in_str = False
+    i = 0
+    n = len(data_block)
+    while i < n:
+        ch = data_block[i]
+        if not in_str and ch == "/" and i + 1 < n and data_block[i + 1] == "*":
+            end = data_block.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if ch == "'":
+            if in_str and i + 1 < n and data_block[i + 1] == "'":
+                buf.append("''")
+                i += 2
+                continue
+            in_str = not in_str
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_str and ch == ";":
+            stmt = " ".join("".join(buf).split())
+            if stmt:
+                out.append(stmt)
+            buf = []
+            i += 1
+            continue
+        buf.append(" " if ch in "\r\n\t" and not in_str else ch)
+        i += 1
+    tail = " ".join("".join(buf).split())
+    if tail:
+        out.append(tail)
+    return out
+
+
 def validate_step(step_path: Path) -> Dict[str, Any]:
-    """Independently validate an ISO-10303-21 STEP AP214 file structure and entity references."""
+    """Independently validate an ISO-10303-21 STEP AP214 file (both faceted and multi-line Open CASCADE analytic B-Rep)."""
     import re
 
     text = step_path.read_text(encoding="utf-8")
     errors: List[str] = []
-    if not text.startswith("ISO-10303-21;"):
+    if not text.lstrip().startswith("ISO-10303-21;"):
         errors.append("Missing ISO-10303-21; header")
     if "HEADER;" not in text or "DATA;" not in text or not text.strip().endswith("END-ISO-10303-21;"):
         errors.append("Missing HEADER/DATA/END-ISO-10303-21 section markers")
@@ -636,32 +819,32 @@ def validate_step(step_path: Path) -> Dict[str, Any]:
         "ADVANCED_FACE": 0,
         "EDGE_CURVE": 0,
         "VERTEX_POINT": 0,
+        "CYLINDRICAL_SURFACE": 0,
+        "SPHERICAL_SURFACE": 0,
+        "CONICAL_SURFACE": 0,
+        "TOROIDAL_SURFACE": 0,
+        "B_SPLINE_SURFACE": 0,
     }
 
-    in_data = False
-    for line in text.splitlines():
-        s = line.strip()
-        if s == "DATA;":
-            in_data = True
-            continue
-        if s == "ENDSEC;" and in_data:
-            in_data = False
-            continue
-        if not in_data or not s:
-            continue
-        m = re.match(r"^#(\d+)\s*=\s*(.+);$", s)
+    data_match = re.search(r"\bDATA\s*;(.*?)\bENDSEC\s*;", text, re.S)
+    stmts = _split_step_statements(data_match.group(1)) if data_match else []
+
+    for s in stmts:
+        m = re.match(r"^#(\d+)\s*=\s*(.+)$", s)
         if not m:
-            errors.append(f"Malformed STEP entity line: {s[:60]}")
+            errors.append(f"Malformed STEP entity statement: {s[:60]}")
             continue
         eid = int(m.group(1))
-        body = m.group(2)
+        body = m.group(2).strip()
         if eid in defined_ids:
             errors.append(f"Duplicate STEP entity id #{eid}")
         defined_ids.add(eid)
         for key in counts:
-            if body.startswith(key + "("):
+            if re.search(rf"\b{key}\s*\(", body):
                 counts[key] += 1
-        for ref in re.findall(r"#(\d+)", body):
+        # Strip quoted strings before scanning #entity references so '#123' in names isn't misread
+        unquoted = re.sub(r"'(?:''|[^'])*'", "''", body)
+        for ref in re.findall(r"#(\d+)", unquoted):
             referenced_ids.add(int(ref))
 
     dangling = sorted(referenced_ids - defined_ids)
@@ -669,9 +852,16 @@ def validate_step(step_path: Path) -> Dict[str, Any]:
         errors.append(f"Dangling STEP references: {dangling[:5]}")
     if counts["MANIFOLD_SOLID_BREP"] < 1:
         errors.append("No MANIFOLD_SOLID_BREP entities found")
-    if counts["ADVANCED_FACE"] < 4:
-        errors.append("Too few ADVANCED_FACE entities for a closed solid")
+    if counts["ADVANCED_FACE"] < 1:
+        errors.append("No ADVANCED_FACE entities found")
 
+    analytic_surfaces = (
+        counts["CYLINDRICAL_SURFACE"]
+        + counts["SPHERICAL_SURFACE"]
+        + counts["CONICAL_SURFACE"]
+        + counts["TOROIDAL_SURFACE"]
+        + counts["B_SPLINE_SURFACE"]
+    )
     return {
         "valid": len(errors) == 0,
         "errors": errors,
@@ -682,4 +872,6 @@ def validate_step(step_path: Path) -> Dict[str, Any]:
         "face_count": counts["ADVANCED_FACE"],
         "edge_count": counts["EDGE_CURVE"],
         "vertex_count": counts["VERTEX_POINT"],
+        "analytic_surface_count": analytic_surfaces,
+        "is_analytic_brep": analytic_surfaces > 0 or "Open CASCADE" in text,
     }

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .bom import _density_for_slot, _mesh_primary_slot
+from .bom import effective_density_g_cm3
 from .eval import EvaluationReport
 from .geometry import IndexedMesh, collect_meshes, detect_csg_backend, validate_mesh
 
@@ -171,13 +171,14 @@ def compute_precision_metrology(report: EvaluationReport) -> Dict[str, Any]:
     part_props: List[Tuple[float, np.ndarray, np.ndarray]] = []
 
     for mesh in meshes:
-        slot = _mesh_primary_slot(mesh)
-        if len(set(mesh.slot_names)) > 1:
+        density_g_cm3, mass_model = effective_density_g_cm3(mesh)
+        if mass_model == "area_weighted_slot_estimate":
             multi_slot_approx = True
             warnings.append(
-                f"Part '{mesh.name}' has multiple material slots ({list(mesh.slot_names)}); using primary slot '{slot}' density."
+                f"Part '{mesh.name}' has multiple material slots ({list(mesh.slot_names)}); "
+                f"density {density_g_cm3:.4f} g/cm3 is an area-weighted estimate."
             )
-        density_kg_m3 = _density_for_slot(slot) * 1000.0
+        density_kg_m3 = density_g_cm3 * 1000.0
         mp = compute_mesh_mass_properties(mesh, density_kg_m3)
         if not mp["valid_solid"]:
             all_valid_solids = False
@@ -221,24 +222,67 @@ def compute_precision_metrology(report: EvaluationReport) -> Dict[str, Any]:
     }
 
 
-def occt_export_analytic_step(report: EvaluationReport, out_path: Path) -> Optional[Path]:
-    """Export true analytic B-Rep STEP AP214 by evaluating the FIR DAG when Open CASCADE (OCP) is installed.
+OCCT_SUPPORTED_OPS = frozenset(
+    {
+        "box", "cylinder", "sphere",
+        "polygon", "rounded_rect", "bezier_profile", "fillet_profile", "svg_profile",
+        "extrude", "revolve", "loft",
+        "move", "rotate", "scale", "mirror",
+        "linear_array", "radial_array",
+        "union", "difference", "intersect", "group",
+        # Appearance-only ops: UV parameterisation does not change the analytic solid.
+        "uv_unwrap", "grain_uv",
+    }
+)
 
-    Supports: box, cylinder, sphere, move, rotate, scale (uniform), union, difference, intersect, group.
-    Returns None cleanly if OCP is unavailable or if the model contains an unsupported node, so callers
-    can fall back honestly to the faceted AP214 mesh exporter instead of emitting partial geometry.
+_LAST_OCCT_FALLBACK_REASON: Optional[str] = None
+
+
+def occt_last_fallback_reason() -> Optional[str]:
+    """Return why the most recent occt_export_analytic_step/occt_build_shape call fell back (None on success)."""
+    return _LAST_OCCT_FALLBACK_REASON
+
+
+def _set_reason(reason: Optional[str]) -> None:
+    global _LAST_OCCT_FALLBACK_REASON
+    _LAST_OCCT_FALLBACK_REASON = reason
+
+
+def _silence_occt_messenger() -> None:
+    """Keep OCCT's default messenger from printing transfer statistics to stdout (breaks MCP/JSON stdio)."""
+    try:
+        from OCP.Message import Message, Message_Gravity  # type: ignore
+
+        printers = Message.DefaultMessenger_s().Printers()
+        for i in range(1, printers.Length() + 1):
+            printers.Value(i).SetTraceLevel(Message_Gravity.Message_Fail)
+    except Exception:
+        pass
+
+
+def occt_build_shape(report: EvaluationReport) -> Optional[Any]:
+    """Evaluate the FIR DAG into an Open CASCADE TopoDS_Shape (millimetres), or None with a recorded reason.
+
+    Parameter keys mirror exactly what ``sema.py`` emits (``angle_rad``, ``factors``, ``normal``, ``delta``,
+    ``heights``...). Any unsupported node, OCCT failure, or invalid result yields None so callers can fall back
+    to the faceted exporter instead of emitting partial geometry. Never raises.
     """
+    _set_reason(None)
     backend = detect_occt_backend()
     if not backend["available"] or backend["binding"] != "OCP":
+        _set_reason("OCP (cadquery-ocp) not installed")
         return None
     try:
         from OCP.BRep import BRep_Builder  # type: ignore
         from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse  # type: ignore
         from OCP.BRepBuilderAPI import (  # type: ignore
+            BRepBuilderAPI_GTransform,
             BRepBuilderAPI_MakeFace,
             BRepBuilderAPI_MakePolygon,
             BRepBuilderAPI_Transform,
         )
+        from OCP.BRepCheck import BRepCheck_Analyzer  # type: ignore
+        from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections  # type: ignore
         from OCP.BRepPrimAPI import (  # type: ignore
             BRepPrimAPI_MakeBox,
             BRepPrimAPI_MakeCylinder,
@@ -246,144 +290,233 @@ def occt_export_analytic_step(report: EvaluationReport, out_path: Path) -> Optio
             BRepPrimAPI_MakeRevol,
             BRepPrimAPI_MakeSphere,
         )
-        from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec  # type: ignore
-        from OCP.IFSelect import IFSelect_RetDone  # type: ignore
-        from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer  # type: ignore
+        from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_GTrsf, gp_Mat, gp_Pnt, gp_Trsf, gp_Vec, gp_XYZ  # type: ignore
         from OCP.TopoDS import TopoDS_Compound  # type: ignore
-    except ImportError:
+    except ImportError as exc:
+        _set_reason(f"OCP import failed: {exc}")
         return None
+    _silence_occt_messenger()
+
+    from .geometry import (
+        Profile2D,
+        fillet_profile,
+        import_svg_profile,
+        make_bezier_profile,
+        make_polygon_profile,
+        make_rounded_rect_profile,
+    )
 
     node_map = {n.stable_id: n for n in report.fir.nodes}
-    root_id = report.fir.output_id
+    root_id = report.fir.output_node_id
     if root_id not in node_map:
+        _set_reason(f"output node {root_id!r} not found in FIR")
         return None
 
+    class _Unsupported(Exception):
+        pass
+
+    prof_cache: Dict[str, Any] = {}
     cache: Dict[str, Any] = {}
 
-    def _make_face_xy(pts_2d: Any) -> Any:
+    def _profile(nid: str) -> Any:
+        if nid in prof_cache:
+            return prof_cache[nid]
+        node = node_map[nid]
+        op, p = node.operation_kind, node.typed_parameters
+        if op == "polygon":
+            prof = make_polygon_profile(p["points"])
+        elif op == "rounded_rect":
+            prof = make_rounded_rect_profile(float(p["w"]), float(p["d"]), float(p["radius"]), int(p["segments"]))
+        elif op == "bezier_profile":
+            prof = make_bezier_profile(p["points"], int(p["segments"]))
+        elif op == "fillet_profile":
+            prof = fillet_profile(_profile(node.operand_ids[0]), float(p["radius"]), int(p["segments"]))
+        elif op == "svg_profile":
+            prof = import_svg_profile(Path(p["path"]), scale_m_per_unit=float(p["scale_m"]))
+        else:
+            raise _Unsupported(f"profile op '{op}'")
+        if not isinstance(prof, Profile2D):
+            raise _Unsupported(f"profile op '{op}' did not produce Profile2D")
+        prof_cache[nid] = prof
+        return prof
+
+    def _wire(pts_3d: List[Tuple[float, float, float]]) -> Any:
         poly = BRepBuilderAPI_MakePolygon()
-        for pt in pts_2d:
-            poly.Add(gp_Pnt(float(pt[0]) * 1000.0, float(pt[1]) * 1000.0, 0.0))
+        for x, y, z in pts_3d:
+            poly.Add(gp_Pnt(x * 1000.0, y * 1000.0, z * 1000.0))
         poly.Close()
         if not poly.IsDone():
-            return None
-        face = BRepBuilderAPI_MakeFace(poly.Wire())
-        return face.Face() if face.IsDone() else None
+            raise _Unsupported("polygon wire construction failed")
+        return poly.Wire()
+
+    def _face(wire: Any) -> Any:
+        mf = BRepBuilderAPI_MakeFace(wire, True)
+        if not mf.IsDone():
+            raise _Unsupported("planar face construction failed")
+        return mf.Face()
+
+    def _apply(shape: Any, tr: Any) -> Any:
+        return BRepBuilderAPI_Transform(shape, tr, True).Shape()
+
+    def _translate(shape: Any, d: Any) -> Any:
+        tr = gp_Trsf()
+        tr.SetTranslation(gp_Vec(float(d[0]) * 1000.0, float(d[1]) * 1000.0, float(d[2]) * 1000.0))
+        return _apply(shape, tr)
+
+    def _rotate(shape: Any, axis: Any, ang: float) -> Any:
+        tr = gp_Trsf()
+        tr.SetRotation(gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(float(axis[0]), float(axis[1]), float(axis[2]))), ang)
+        return _apply(shape, tr)
+
+    def _compound(shapes: List[Any]) -> Any:
+        builder = BRep_Builder()
+        comp = TopoDS_Compound()
+        builder.MakeCompound(comp)
+        for sh in shapes:
+            builder.Add(comp, sh)
+        return comp
 
     def _eval(nid: str) -> Any:
         if nid in cache:
             return cache[nid]
         node = node_map.get(nid)
         if node is None:
-            return None
+            raise _Unsupported(f"dangling operand {nid!r}")
         op = node.operation_kind
         p = node.typed_parameters
         ops = node.operand_ids
+        if op not in OCCT_SUPPORTED_OPS:
+            raise _Unsupported(f"operation '{op}' (node '{node.name}') has no analytic OCCT mapping")
 
         if op == "box":
             x, y, z = float(p["x"]) * 1000.0, float(p["y"]) * 1000.0, float(p["z"]) * 1000.0
             shape = BRepPrimAPI_MakeBox(gp_Pnt(-x / 2, -y / 2, -z / 2), x, y, z).Shape()
         elif op == "cylinder":
             r, h = float(p["r"]) * 1000.0, float(p["h"]) * 1000.0
-            ax = gp_Ax2(gp_Pnt(0.0, 0.0, -h / 2), gp_Dir(0.0, 0.0, 1.0))
-            shape = BRepPrimAPI_MakeCylinder(ax, r, h).Shape()
+            shape = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0.0, 0.0, -h / 2), gp_Dir(0.0, 0.0, 1.0)), r, h).Shape()
         elif op == "sphere":
-            r = float(p["r"]) * 1000.0
-            shape = BRepPrimAPI_MakeSphere(r).Shape()
-        elif op == "extrude" and len(ops) == 1:
-            prof_node = node_map.get(ops[0])
-            if prof_node is None or "points" not in prof_node.typed_parameters:
-                return None
-            face = _make_face_xy(prof_node.typed_parameters["points"])
-            if face is None:
-                return None
-            h = float(p["h"]) * 1000.0
-            shape = BRepPrimAPI_MakePrism(face, gp_Vec(0.0, 0.0, h)).Shape()
-        elif op == "revolve" and len(ops) == 1:
-            prof_node = node_map.get(ops[0])
-            if prof_node is None or "points" not in prof_node.typed_parameters:
-                return None
-            poly = BRepBuilderAPI_MakePolygon()
-            for pt in prof_node.typed_parameters["points"]:
-                poly.Add(gp_Pnt(float(pt[0]) * 1000.0, 0.0, float(pt[1]) * 1000.0))
-            poly.Close()
-            if not poly.IsDone():
-                return None
-            face = BRepBuilderAPI_MakeFace(poly.Wire())
-            if not face.IsDone():
-                return None
-            ang = float(p.get("angle", 2.0 * math.pi))
-            shape = BRepPrimAPI_MakeRevol(face.Face(), gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0)), ang).Shape()
-        elif op == "move" and len(ops) == 1:
-            child = _eval(ops[0])
-            if child is None:
-                return None
-            dx, dy, dz = (float(v) * 1000.0 for v in p["delta"])
-            tr = gp_Trsf()
-            tr.SetTranslation(gp_Vec(dx, dy, dz))
-            shape = BRepBuilderAPI_Transform(child, tr, True).Shape()
-        elif op == "rotate" and len(ops) == 1:
-            child = _eval(ops[0])
-            if child is None:
-                return None
-            ax_v = [float(v) for v in p["axis"]]
-            ang = float(p["angle"])
-            tr = gp_Trsf()
-            tr.SetRotation(gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(ax_v[0], ax_v[1], ax_v[2])), ang)
-            shape = BRepBuilderAPI_Transform(child, tr, True).Shape()
-        elif op == "scale" and len(ops) == 1:
-            child = _eval(ops[0])
-            if child is None:
-                return None
-            f = p["factor"]
-            if isinstance(f, (list, tuple)):
-                if not (abs(f[0] - f[1]) < 1e-12 and abs(f[1] - f[2]) < 1e-12):
-                    return None
-                sf = float(f[0])
+            shape = BRepPrimAPI_MakeSphere(float(p["r"]) * 1000.0).Shape()
+        elif op in ("polygon", "rounded_rect", "bezier_profile", "fillet_profile", "svg_profile"):
+            raise _Unsupported(f"bare profile '{op}' is not a solid")
+        elif op == "extrude":
+            pts = _profile(ops[0]).points
+            face = _face(_wire([(float(a), float(b), 0.0) for a, b in pts]))
+            shape = BRepPrimAPI_MakePrism(face, gp_Vec(0.0, 0.0, float(p["h"]) * 1000.0)).Shape()
+        elif op == "revolve":
+            # Matches geometry.revolve_profile: profile in XZ half-plane (r = x >= 0, z = y), revolved about +Z.
+            pts = _profile(ops[0]).points
+            face = _face(_wire([(float(a), 0.0, float(b)) for a, b in pts]))
+            ang = float(p["angle_rad"])
+            ax = gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0))
+            if abs(ang - 2.0 * math.pi) < 1e-7:
+                shape = BRepPrimAPI_MakeRevol(face, ax).Shape()
             else:
-                sf = float(f)
-            if sf <= 0.0:
-                return None
+                shape = BRepPrimAPI_MakeRevol(face, ax, ang).Shape()
+        elif op == "loft":
+            heights = [float(h) for h in p["heights"]]
+            ts = BRepOffsetAPI_ThruSections(True, True)  # solid, ruled (matches the mesh loft's straight rulings)
+            for oid, hz in zip(ops, heights):
+                ts.AddWire(_wire([(float(a), float(b), hz) for a, b in _profile(oid).points]))
+            ts.Build()
+            if not ts.IsDone():
+                raise _Unsupported("ThruSections loft failed")
+            shape = ts.Shape()
+        elif op == "move":
+            shape = _translate(_eval(ops[0]), p["delta"])
+        elif op == "rotate":
+            shape = _rotate(_eval(ops[0]), p["axis"], float(p["angle_rad"]))
+        elif op == "scale":
+            child = _eval(ops[0])
+            f = [float(v) for v in p["factors"]]
+            if min(f) <= 0.0:
+                raise _Unsupported("non-positive scale factor")
+            if abs(f[0] - f[1]) < 1e-12 and abs(f[1] - f[2]) < 1e-12:
+                tr = gp_Trsf()
+                tr.SetScale(gp_Pnt(0.0, 0.0, 0.0), f[0])
+                shape = _apply(child, tr)
+            else:
+                gt = gp_GTrsf()
+                gt.SetVectorialPart(gp_Mat(f[0], 0.0, 0.0, 0.0, f[1], 0.0, 0.0, 0.0, f[2]))
+                gt.SetTranslationPart(gp_XYZ(0.0, 0.0, 0.0))
+                shape = BRepBuilderAPI_GTransform(child, gt, True).Shape()
+        elif op == "mirror":
+            n = [float(v) for v in p["normal"]]
             tr = gp_Trsf()
-            tr.SetScale(gp_Pnt(0.0, 0.0, 0.0), sf)
-            shape = BRepBuilderAPI_Transform(child, tr, True).Shape()
-        elif op in ("union", "difference", "intersect") and len(ops) == 2:
+            tr.SetMirror(gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(n[0], n[1], n[2])))
+            shape = _apply(_eval(ops[0]), tr)
+        elif op == "linear_array":
+            child = _eval(ops[0])
+            step = [float(v) for v in p["step"]]
+            shape = _compound([_translate(child, [s * i for s in step]) for i in range(int(p["count"]))])
+        elif op == "radial_array":
+            child = _eval(ops[0])
+            count = int(p["count"])
+            total = float(p["total_angle_rad"])
+            denom = count if abs(total - 2.0 * math.pi) < 1e-6 else max(1, count - 1)
+            shape = _compound([_rotate(child, p["axis"], total * i / denom) for i in range(count)])
+        elif op in ("union", "difference", "intersect"):
             sa, sb = _eval(ops[0]), _eval(ops[1])
-            if sa is None or sb is None:
-                return None
-            if op == "union":
-                algo = BRepAlgoAPI_Fuse(sa, sb)
-            elif op == "difference":
-                algo = BRepAlgoAPI_Cut(sa, sb)
-            else:
-                algo = BRepAlgoAPI_Common(sa, sb)
-            algo.Build()
+            algo = {"union": BRepAlgoAPI_Fuse, "difference": BRepAlgoAPI_Cut, "intersect": BRepAlgoAPI_Common}[op](sa, sb)
             if not algo.IsDone():
-                return None
+                raise _Unsupported(f"OCCT boolean '{op}' failed (node '{node.name}')")
             shape = algo.Shape()
         elif op == "group":
-            builder = BRep_Builder()
-            comp = TopoDS_Compound()
-            builder.MakeCompound(comp)
-            for cid in ops:
-                cs = _eval(cid)
-                if cs is None:
-                    return None
-                builder.Add(comp, cs)
-            shape = comp
-        else:
-            return None
+            shape = _compound([_eval(cid) for cid in ops])
+        elif op in ("uv_unwrap", "grain_uv"):
+            shape = _eval(ops[0])
+        else:  # pragma: no cover - guarded by OCCT_SUPPORTED_OPS
+            raise _Unsupported(f"operation '{op}'")
 
         cache[nid] = shape
         return shape
 
-    root_shape = _eval(root_id)
-    if root_shape is None:
+    try:
+        root_shape = _eval(root_id)
+    except _Unsupported as exc:
+        _set_reason(str(exc))
         return None
-    writer = STEPControl_Writer()
-    writer.Transfer(root_shape, STEPControl_AsIs)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    status = writer.Write(str(out_path))
-    if status != IFSelect_RetDone:
+    except Exception as exc:  # KeyError / OCCT StdFail / geometry errors must never escape to callers
+        _set_reason(f"{type(exc).__name__}: {exc}")
+        return None
+    if not BRepCheck_Analyzer(root_shape).IsValid():
+        _set_reason("BRepCheck_Analyzer reports invalid shape")
+        return None
+    return root_shape
+
+
+def occt_shape_volume_m3(shape: Any) -> float:
+    """Exact analytic volume of an OCCT shape built by occt_build_shape (converted mm^3 -> m^3)."""
+    from OCP.BRepGProp import BRepGProp  # type: ignore
+    from OCP.GProp import GProp_GProps  # type: ignore
+
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, props)
+    return float(props.Mass()) * 1e-9
+
+
+def occt_export_analytic_step(report: EvaluationReport, out_path: Path) -> Optional[Path]:
+    """Export a true analytic B-Rep STEP AP214 file via Open CASCADE when OCP is installed.
+
+    Supported ops: see ``OCCT_SUPPORTED_OPS``. Returns None (and records ``occt_last_fallback_reason()``)
+    if OCP is unavailable, a node is unsupported, or OCCT fails — never raises, never writes partial geometry.
+    """
+    shape = occt_build_shape(report)
+    if shape is None:
+        return None
+    try:
+        from OCP.IFSelect import IFSelect_RetDone  # type: ignore
+        from OCP.Interface import Interface_Static  # type: ignore
+        from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer  # type: ignore
+
+        Interface_Static.SetCVal_s("write.step.unit", "MM")
+        Interface_Static.SetCVal_s("write.step.schema", "AP214IS")
+        writer = STEPControl_Writer()
+        writer.Transfer(shape, STEPControl_AsIs)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        if writer.Write(str(out_path)) != IFSelect_RetDone:
+            _set_reason("STEPControl_Writer.Write failed")
+            return None
+    except Exception as exc:
+        _set_reason(f"STEP write failed: {type(exc).__name__}: {exc}")
         return None
     return out_path

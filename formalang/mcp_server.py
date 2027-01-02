@@ -236,7 +236,7 @@ class FormaMCPServer:
             parts = collect_meshes(built)
             dummy_fir = FIRDocument(
                 schema_version="forma.ir/0.1",
-                source_version="1.2.0",
+                source_version="1.3.0",
                 model_name=built.name,
                 source_file="<domain>",
                 source_sha256="domain",
@@ -367,7 +367,7 @@ class FormaMCPServer:
                 "result": {
                     "protocolVersion": MCP_PROTOCOL_VERSION,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "forma-mcp", "version": "1.2.0"},
+                    "serverInfo": {"name": "forma-mcp", "version": "1.3.0"},
                 },
             }
 

@@ -366,6 +366,33 @@ class GeometryEvaluator:
                 slot=slot,
                 name=node.name,
             )
+        if op in ("human_figure", "quadruped_figure", "bird_figure", "fish_figure", "armchair", "sports_coupe"):
+            from . import domains as _dom
+
+            if op == "human_figure":
+                asset = _dom.build_human_figure(
+                    float(p["height"]), float(p.get("build", 1.0)), min(int(p.get("resolution", 24)), 64)
+                )
+            elif op == "quadruped_figure":
+                asset = _dom.build_quadruped_animal(
+                    float(p["body_length"]), float(p["hip_height"]), min(int(p.get("resolution", 24)), 64)
+                )
+            elif op == "bird_figure":
+                asset = _dom.build_bird(float(p["body_length"]), float(p["wing_span"]), min(int(p.get("feather_count", 8)), 24))
+            elif op == "fish_figure":
+                asset = _dom.build_fish(float(p["length"]), float(p["body_height"]))
+            elif op == "armchair":
+                grp = _dom.build_designer_armchair(float(p["width"]), float(p["depth"]), float(p["height"]))
+                return GeometryGroup(children=list(grp.children), name=node.name, stable_id=node.stable_id)
+            else:
+                grp = _dom.build_sports_coupe(float(p["length"]), float(p["width"]), float(p["height"]))
+                return GeometryGroup(children=list(grp.children), name=node.name, stable_id=node.stable_id)
+            mesh = asset.mesh
+            mesh.name = node.name
+            mesh.stable_id = node.stable_id
+            if mesh.representation == "MeshSolid":
+                mesh.representation = "Mesh"  # matches the static FIR kind (smooth-blended/instanced parts may overlap)
+            return mesh
         if op == "heightfield":
             return make_heightfield(
                 float(p["width"]), float(p["depth"]), float(p["max_height"]), int(p["rows"]), int(p["cols"]), int(p["seed"]), slot=slot

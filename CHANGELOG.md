@@ -2,6 +2,18 @@
 
 All notable changes to FormaLang and FormaStudio are documented in this file.
 
+## [1.3.0] - 2027-01-02
+### Added
+- **Expanded Open CASCADE Analytic B-Rep Evaluator (`formalang/brep_adapter.py`, `forma export --format step --prefer-occt`)**: 21-operation FIR-to-OCCT evaluator (`box`, `cylinder`, `sphere`, `polygon`, `rounded_rect`, `bezier_profile`, `fillet_profile`, `svg_profile`, `extrude`, `revolve` partial & full angles, `loft`, `move`, `rotate`, uniform & non-uniform `scale`, `mirror`, `linear_array`, `radial_array`, `union`, `difference`, `intersect`, `group`, plus `uv_unwrap`/`grain_uv` pass-throughs) verified with `BRepCheck_Analyzer` and exact `occt_shape_volume_m3`.
+- **Hybrid Implicit SDF, RMF Surface, Rigging & Domain Engine (`formalang/implicit.py`, `surface.py`, `rigging.py`, `uv_lod.py`, `domains.py`)**: Kuhn 6-tet Marching Tetrahedra with analytical SDF normals, NACA airfoils/feathers/fusiform lofts/fins, grain-aligned UVs & LOD chains, and 11 new `.forma` DSL builtins (`grain_uv`, `airfoil_wing`, `feather_blade`, `fusiform`, `fin_blade`, `human_figure`, `quadruped_figure`, `bird_figure`, `fish_figure`, `armchair`, `sports_coupe` — 42 total builtins, all in LSP & VS Code syntax highlighting).
+- **Anatomical Joint Limits & CPU Dual-Quaternion Skinning (`omega.kine.rig/1.1`)**: Populated `DEFAULT_ROTATION_LIMITS_DEG` across humanoid, quadruped, bird, and fish skeletons, plus forward-kinematics `compute_joint_skinning_matrices` and volume-preserving `pose_skinned_vertices` (`mode="dqs" | "lbs"`).
+- **Hardware WebGL 3D FormaStudio & Preview (`formalang/studio.py`, `formalang/preview.py`)**: Zero-CDN WebGL2/WebGL1 depth-buffered Z-up 3D viewport with automatic 2D Canvas fallback, live `/api/state` parameter editing, and accessible `role="img"` canvas labels.
+- **11-Tool MCP Server, Multi-Material Mass Model, Oracles & Rust Foundation**: Added `forma_domain`, `forma_lod`, and `forma_uv_check` MCP tools; area-weighted composite density (`effective_density_g_cm3`, `mass_model`) for multi-slot CSG parts; Khronos glTF 2.0 skinning/morph `validate_glb` and multi-line OCCT `validate_step`; `manifold3d` `Mesh64` CSG backend; `trimesh` & `cadquery-ocp` CI oracles (`pip install ".[all]"`); `benchmarks/ai_benchmark.py`; `rust/omega-geometry-rs` crate; `spec/FORMALANG_SPEC_v1.3.md`; and `formalang-vscode-1.3.0.vsix`.
+
+### Fixed
+- Fixed OCCT evaluator reading `report.fir.output_id` instead of `output_node_id`, `p["angle"]` instead of `angle_rad` in `rotate` and `revolve`, and `p["factor"]` instead of `factors` in `scale`, and silenced OCCT stdout transfer banners that polluted JSON/MCP output.
+- Fixed `UnboundLocalError` on `FIRDocument` in `forma inspect` caused by a local import inside `cli.py`, and populated `#m-mass` in standalone FormaStudio.
+
 ## [1.2.0] - 2027-01-01
 ### Added
 - 2D multi-view orthographic engineering drawing exporter (`formalang/drawing.py`, `forma drawing --format svg|dxf`): ISO third-angle A3 SVG sheets with feature-edge extraction, auto-fitted standard scales, dimensions, and title block, plus 1:1 SI mm AutoCAD R12 DXF export and independent `validate_dxf`.

@@ -1,4 +1,4 @@
-"""FormaLang v1.2.0 2D Multi-View Orthographic Engineering Drawing Exporter (SVG A3 & AutoCAD R12 DXF)."""
+"""FormaLang v1.3.0 2D Multi-View Orthographic Engineering Drawing Exporter (SVG A3 & AutoCAD R12 DXF)."""
 
 from __future__ import annotations
 

@@ -637,7 +637,7 @@ model bad_bevel {
         with tempfile.TemporaryDirectory() as td:
             out = generate_standalone_studio_html(Path(td) / "studio.html")
             html = out.read_text(encoding="utf-8")
-            self.assertIn("FormaStudio v1.0.0", html)
+            self.assertIn("FormaStudio v1.3.0", html)
             self.assertIn("forma.patch/0.1", html)
             self.assertNotIn("https://", html)  # 100% offline, zero external CDNs
 
@@ -759,7 +759,7 @@ model bad_bevel {
 
         ext_dir = ROOT / "editors" / "vscode"
         pkg = json.loads((ext_dir / "package.json").read_text(encoding="utf-8"))
-        self.assertEqual(pkg["version"], "1.2.0")
+        self.assertEqual(pkg["version"], "1.3.0")
         grammar = json.loads((ext_dir / "syntaxes" / "formalang.tmLanguage.json").read_text(encoding="utf-8"))
         self.assertEqual(grammar["scopeName"], "source.formalang")
         with tempfile.TemporaryDirectory() as td:
@@ -777,7 +777,7 @@ model bad_bevel {
         with tempfile.TemporaryDirectory() as td:
             out = generate_standalone_studio_html(Path(td) / "studio_v04.html")
             html = out.read_text(encoding="utf-8")
-            self.assertIn("FormaStudio v1.0.0", html)
+            self.assertIn("FormaStudio v1.3.0", html)
             self.assertIn("Side (+X)", html)
             self.assertIn("--format step", html)
             self.assertNotIn("https://", html)
@@ -1067,16 +1067,17 @@ model bad_bevel {
         with tempfile.TemporaryDirectory() as td:
             out = generate_standalone_studio_html(Path(td) / "studio_v1_0.html")
             html = out.read_text(encoding="utf-8")
-            self.assertIn("FormaStudio v1.0.0", html)
+            self.assertIn("FormaStudio v1.3.0", html)
             self.assertIn("m-mass", html)
             self.assertIn("solve-param", html)
             self.assertNotIn("https://", html)
 
     def test_60_v1_0_spec_and_package_completeness(self) -> None:
         import formalang
-        self.assertEqual(formalang.__version__, "1.2.0")
+        self.assertEqual(formalang.__version__, "1.3.0")
         self.assertTrue((ROOT / "spec" / "FORMALANG_SPEC_v1.0.md").is_file())
-        self.assertTrue((ROOT / "editors" / "vscode" / "formalang-vscode-1.2.0.vsix").is_file())
+        self.assertTrue((ROOT / "spec" / "FORMALANG_SPEC_v1.3.md").is_file())
+        self.assertTrue((ROOT / "editors" / "vscode" / "formalang-vscode-1.3.0.vsix").is_file())
 
 
     # --- FormaLang v1.1.0 Conformance Tests ---
@@ -1088,7 +1089,7 @@ model bad_bevel {
         init = srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertIsNotNone(init)
         self.assertEqual(init["result"]["serverInfo"]["name"], "forma-mcp")
-        self.assertEqual(init["result"]["serverInfo"]["version"], "1.2.0")
+        self.assertEqual(init["result"]["serverInfo"]["version"], "1.3.0")
 
         tl = srv.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         names = {t["name"] for t in tl["result"]["tools"]}
@@ -1277,7 +1278,7 @@ model bad_bevel {
 
     def test_75_v1_2_version_and_vsix_completeness(self) -> None:
         import formalang
-        self.assertEqual(formalang.__version__, "1.2.0")
+        self.assertEqual(formalang.__version__, "1.3.0")
         self.assertTrue((ROOT / "stdlib" / "bearings.forma").is_file())
         self.assertTrue((ROOT / "stdlib" / "extrusions.forma").is_file())
 
@@ -1379,6 +1380,9 @@ model l_fit {
             occt_res = occt_export_analytic_step(rep, out_step)
             if not met["brep_backend"]["available"]:
                 self.assertIsNone(occt_res)
+            else:
+                self.assertEqual(occt_res, out_step)
+                self.assertTrue(out_step.is_file())
 
     def test_81_patch_overlap_and_nonfinite_rejection(self) -> None:
         from formalang.diagnostics import ParseError, TypeAndSemaError
@@ -1803,6 +1807,280 @@ model aero_bird_part {
         data = json.loads(proc.stdout)
         self.assertTrue(data["all_valid"])
         self.assertEqual(data["fixtures_tested"], 5)
+
+    # --- FormaLang v1.3.0 Audit Conformance Tests ---
+
+    def test_97_occt_analytic_brep_partial_revolve_loft_scale_and_fallback(self) -> None:
+        from formalang.brep_adapter import (
+            detect_occt_backend,
+            occt_build_shape,
+            occt_export_analytic_step,
+            occt_last_fallback_reason,
+            occt_shape_volume_m3,
+        )
+        from formalang.export import export_step, validate_step
+
+        backend = detect_occt_backend()
+        # 1. Partial 90deg revolve: outer R=20mm, inner R=10mm, height=15mm -> V = 0.25 * pi * (400 - 100) * 15 mm^3
+        src_rev = """@version 1.3;
+model quarter_ring {
+  shape prof = polygon([(10mm, 0mm), (20mm, 0mm), (20mm, 15mm), (10mm, 15mm)]);
+  shape q = rotate(revolve(prof, 90deg, 32), (0, 0, 1), 30deg);
+  output q;
+}
+"""
+        rep_rev = self.evaluator.evaluate(self.compiler.compile_source(src_rev, filename="quarter_ring.forma"))
+        expected_mm3 = 0.25 * math.pi * (20.0**2 - 10.0**2) * 15.0
+
+        # 2. Expanded ops: rounded_rect + extrude, loft, non-uniform scale, mirror, radial_array, uv_unwrap
+        src_cad = """@version 1.3;
+model cad_combo {
+  shape base = extrude(rounded_rect(60mm, 40mm, 6mm, 8), 10mm);
+  shape boss = loft([polygon([(-8mm, -8mm), (8mm, -8mm), (8mm, 8mm), (-8mm, 8mm)]),
+                     polygon([(-5mm, -5mm), (5mm, -5mm), (5mm, 5mm), (-5mm, 5mm)])], [10mm, 25mm]);
+  shape ell = move(scale(sphere(6mm, 24, 12), (1.5, 1.0, 0.8)), (18mm, 0mm, 10mm));
+  shape ell_m = mirror(ell, (1, 0, 0));
+  shape pins = radial_array(move(cylinder(2mm, 12mm, 16), (0mm, 14mm, 6mm)), 4, (0, 0, 1), 360deg);
+  shape body = uv_unwrap(union(union(base, boss), union(ell, ell_m)), 50mm);
+  shape asm = group([body, pins]);
+  output asm;
+}
+"""
+        rep_cad = self.evaluator.evaluate(self.compiler.compile_source(src_cad, filename="cad_combo.forma"))
+
+        # 3. Unsupported freeform twist must fall back cleanly without raising
+        src_twist = """@version 1.3;
+model twisted_bar {
+  shape s = twist(box(20mm, 20mm, 60mm), 45deg);
+  output s;
+}
+"""
+        rep_twist = self.evaluator.evaluate(self.compiler.compile_source(src_twist, filename="twisted_bar.forma"))
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            if backend["available"] and backend["binding"] == "OCP":
+                sh_rev = occt_build_shape(rep_rev)
+                self.assertIsNotNone(sh_rev, msg=occt_last_fallback_reason())
+                occt_mm3 = occt_shape_volume_m3(sh_rev) * 1e9
+                self.assertAlmostEqual(occt_mm3, expected_mm3, delta=expected_mm3 * 1e-4)
+
+                sh_cad = occt_build_shape(rep_cad)
+                self.assertIsNotNone(sh_cad, msg=occt_last_fallback_reason())
+                self.assertAlmostEqual(occt_shape_volume_m3(sh_cad), rep_cad.volume_m3, delta=rep_cad.volume_m3 * 0.03)
+
+                step_p = export_step(rep_rev, td_p / "quarter.step", prefer_occt=True)
+                vres = validate_step(step_p)
+                self.assertTrue(vres["valid"], msg=vres["errors"])
+                self.assertTrue(vres["is_analytic_brep"])
+                self.assertGreaterEqual(vres["analytic_surface_count"], 2)
+
+                self.assertIsNone(occt_export_analytic_step(rep_twist, td_p / "no.step"))
+                self.assertIn("twist", occt_last_fallback_reason() or "")
+
+            fb_step = export_step(rep_twist, td_p / "fallback.step", prefer_occt=True)
+            fb_val = validate_step(fb_step)
+            self.assertTrue(fb_val["valid"], msg=fb_val["errors"])
+            self.assertFalse(fb_val["is_analytic_brep"])
+
+    def test_98_rigging_joint_limits_and_dqs_volume_preservation(self) -> None:
+        from formalang.geometry import IndexedMesh
+        from formalang.rigging import (
+            Joint,
+            RiggedAsset,
+            bird_skeleton,
+            compute_joint_skinning_matrices,
+            fish_spine_skeleton,
+            humanoid_skeleton,
+            pose_skinned_vertices,
+            quadruped_skeleton,
+        )
+
+        for sk_fn in (humanoid_skeleton, quadruped_skeleton, bird_skeleton, fish_spine_skeleton):
+            joints = sk_fn()
+            non_root = [j for j in joints if j.parent >= 0]
+            self.assertTrue(all(j.rotation_limits_deg is not None for j in non_root), msg=sk_fn.__name__)
+
+        # Clamping check: knee flexion limit is (0, 140)
+        h_joints = humanoid_skeleton()
+        _, applied = compute_joint_skinning_matrices(h_joints, {"shin_L": ((1, 0, 0), 220.0), "forearm_R": ((0, 0, 1), -45.0)})
+        self.assertEqual(applied["shin_L"], 140.0)
+        self.assertEqual(applied["forearm_R"], 0.0)
+
+        # DQS vs LBS on a ring weighted 50/50 between two coaxial joints twisted 170 deg
+        t = np.linspace(0.0, 2.0 * math.pi, 24, endpoint=False)
+        ring = np.stack([0.1 * np.cos(t), 0.1 * np.sin(t), np.full_like(t, 0.5)], axis=1)
+        mesh = IndexedMesh(
+            vertices=ring,
+            indices=np.zeros((0, 3), dtype=np.uint32),
+            face_slots=np.zeros(0, dtype=np.int32),
+            slot_names=["default"],
+            representation="Mesh",
+        )
+        j_pair = [Joint("a", -1, (0.0, 0.0, 0.0)), Joint("b", 0, (0.0, 0.0, 1.0))]
+        J = np.zeros((24, 4), dtype=np.uint16)
+        J[:, 1] = 1
+        W = np.zeros((24, 4), dtype=np.float32)
+        W[:, 0] = 0.5
+        W[:, 1] = 0.5
+        asset = RiggedAsset("tube_ring", mesh, j_pair, J, W)
+
+        v_lbs = pose_skinned_vertices(asset, {"b": ((0, 0, 1), 170.0)}, mode="lbs")
+        v_dqs = pose_skinned_vertices(asset, {"b": ((0, 0, 1), 170.0)}, mode="dqs")
+        r_lbs = float(np.linalg.norm(v_lbs[:, :2], axis=1).min())
+        r_dqs = float(np.linalg.norm(v_dqs[:, :2], axis=1).min())
+        self.assertLess(r_lbs, 0.02)  # LBS candy-wrapper collapse
+        self.assertAlmostEqual(r_dqs, 0.10, places=5)  # DQS preserves exact radius
+
+        # Rigid pose: LBS and DQS must agree to machine epsilon
+        W_rigid = np.zeros_like(W)
+        W_rigid[:, 0] = 1.0
+        rigid_asset = RiggedAsset("rigid_ring", mesh, [Joint("a", -1, (0.2, -0.1, 0.3))], np.zeros_like(J), W_rigid)
+        r1 = pose_skinned_vertices(rigid_asset, {"a": ((1, 2, -1), 67.0)}, mode="lbs")
+        r2 = pose_skinned_vertices(rigid_asset, {"a": ((1, 2, -1), 67.0)}, mode="dqs")
+        self.assertLess(float(np.max(np.abs(r1 - r2))), 1e-12)
+
+    def test_99_multi_slot_area_weighted_mass_and_metrology(self) -> None:
+        from formalang.bom import effective_density_g_cm3, generate_bom
+        from formalang.brep_adapter import compute_precision_metrology
+
+        src = """@version 1.3;
+model bimetal {
+  shape a = box(20mm, 20mm, 20mm);
+  shape b = move(box(20mm, 20mm, 20mm), (20mm, 0mm, 0mm));
+  slot a = "steel";
+  slot b = "oak";
+  shape u = union(a, b);
+  output u;
+}
+"""
+        rep = self.evaluator.evaluate(self.compiler.compile_source(src, filename="bimetal.forma"))
+        bom = generate_bom(rep)
+        part = bom["parts"][0]
+        if len(part["slot_areas_cm2"]) > 1:
+            self.assertEqual(part["mass_model"], "area_weighted_slot_estimate")
+            # Equal exposed surface areas of steel (7.85) and oak (0.72) -> average ~4.285 g/cm3
+            self.assertAlmostEqual(part["density_g_cm3"], 0.5 * (7.85 + 0.72), places=2)
+            met = compute_precision_metrology(rep)
+            self.assertAlmostEqual(met["total_mass_g"], bom["totals"]["mass_g"], delta=0.05)
+        else:
+            # Verify direct helper on an explicit two-slot mesh regardless of CSG backend face_id merging
+            m = make_box(0.02, 0.02, 0.02)
+            m.slot_names = ["steel", "oak"]
+            m.face_slots = np.array([0] * 6 + [1] * 6, dtype=np.int32)
+            dens, model = effective_density_g_cm3(m)
+            self.assertEqual(model, "area_weighted_slot_estimate")
+            self.assertAlmostEqual(dens, 0.5 * (7.85 + 0.72), places=3)
+
+    def test_100_domain_fir_builtins_patch_inspect_and_lsp(self) -> None:
+        from formalang.lsp import BUILTIN_DOCS, FormaLSPServer
+        from formalang.patch import preview_patch, source_revision_id
+
+        src = """@version 1.3;
+model gallery_scene {
+  param chair_w: length = 760mm;
+  shape h = human_figure(1750mm, 1.0, 14);
+  shape q = move(quadruped_figure(700mm, 360mm, 14), (1200mm, 0mm, 0mm));
+  shape b = move(bird_figure(360mm, 960mm, 6), (0mm, 1200mm, 900mm));
+  shape f = move(fish_figure(600mm, 140mm), (0mm, -1200mm, 400mm));
+  shape c = move(armchair(chair_w, 800mm, 820mm), (-1200mm, 0mm, 0mm));
+  shape v = move(sports_coupe(4400mm, 1920mm, 1280mm), (0mm, 3500mm, 0mm));
+  shape scene = group([h, q, b, f, c, v]);
+  output scene;
+}
+"""
+        fir = self.compiler.compile_source(src, filename="gallery_scene.forma")
+        rep = self.evaluator.evaluate(fir)
+        self.assertGreater(rep.total_triangles, 1000)
+
+        # Transactional patch on a domain builtin parameter
+        patch_doc = {
+            "schema": "forma.patch/0.1",
+            "base_revision": source_revision_id(src),
+            "operations": [
+                {"op": "set_parameter", "model": "gallery_scene", "parameter": "chair_w", "value": {"number": 920, "unit": "mm"}}
+            ],
+        }
+        prev = preview_patch(src, patch_doc, filename="gallery_scene.forma")
+        self.assertGreater(prev.after_report.bounds_max[0] - prev.after_report.bounds_min[0], rep.bounds_max[0] - rep.bounds_min[0])
+
+        # CLI `forma inspect` regression test (FIRDocument UnboundLocalError fix)
+        with tempfile.TemporaryDirectory() as td:
+            fir_p = Path(td) / "scene.fir"
+            fir_p.write_text(fir.to_json(indent=2), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, "-m", "formalang", "inspect", str(fir_p), "--json"],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            inspected = json.loads(proc.stdout)
+            self.assertEqual(inspected["model_name"], "gallery_scene")
+
+        # LSP completion includes all 42 builtins (surface + domain)
+        self.assertEqual(len(BUILTIN_DOCS), 42)
+        lsp = FormaLSPServer()
+        comp = lsp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "textDocument/completion", "params": {}})[0]
+        labels = {it["label"] for it in comp["result"]["items"]}
+        for expected in ("grain_uv", "airfoil_wing", "feather_blade", "fusiform", "fin_blade", "human_figure", "sports_coupe"):
+            self.assertIn(expected, labels)
+
+    def test_101_webgl_studio_and_preview_offline_and_js_validity(self) -> None:
+        import re
+        import shutil
+        from formalang.preview import generate_html_preview
+        from formalang.studio import generate_standalone_studio_html
+
+        rep = self.evaluator.evaluate(self.compiler.compile_source((ROOT / "examples" / "table.forma").read_text(encoding="utf-8")))
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            prev_html = generate_html_preview(rep, td_p / "prev.html", source_text="// table").read_text(encoding="utf-8")
+            stud_html = generate_standalone_studio_html(td_p / "studio.html").read_text(encoding="utf-8")
+            for html in (prev_html, stud_html):
+                self.assertIn("webgl2", html)
+                self.assertIn("Canvas2D Fallback", html)
+                self.assertIn('role="img"', html)
+                self.assertNotIn("https://", html)
+            self.assertIn("getElementById('m-mass').textContent", stud_html)
+
+            node_bin = shutil.which("node")
+            if node_bin:
+                for tag, html in (("prev", prev_html), ("studio", stud_html)):
+                    m = re.search(r"<script>(.*)</script>", html, re.S)
+                    self.assertIsNotNone(m)
+                    js_p = td_p / f"{tag}.js"
+                    js_p.write_text(m.group(1), encoding="utf-8")
+                    r = subprocess.run([node_bin, "--check", str(js_p)], capture_output=True, text=True, check=False)
+                    self.assertEqual(r.returncode, 0, msg=r.stderr)
+
+    def test_102_rigged_glb_khronos_validation_and_tamper_detection(self) -> None:
+        from formalang.domains import build_fish, build_human_figure
+        from formalang.export import validate_glb
+        from formalang.rigging import export_rigged_glb
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            h_glb = export_rigged_glb(build_human_figure(resolution=16), td_p / "human.glb")
+            h_val = validate_glb(h_glb)
+            self.assertTrue(h_val["valid"], msg=h_val["errors"])
+            self.assertEqual(h_val["skin_count"], 1)
+            self.assertEqual(h_val["joint_count"], 19)
+            self.assertEqual(h_val["kine_contract"], "omega.kine.rig/1.1")
+
+            f_asset = build_fish()
+            f_glb = export_rigged_glb(f_asset, td_p / "fish.glb")
+            f_val = validate_glb(f_glb)
+            self.assertTrue(f_val["valid"], msg=f_val["errors"])
+            self.assertEqual(f_val["morph_target_count"], 2)
+
+            # Tamper with WEIGHTS_0 so rows sum to 2.0 -> validate_glb must reject
+            f_asset.skin_weights = f_asset.skin_weights * np.float32(2.0)
+            bad_glb = export_rigged_glb(f_asset, td_p / "bad_fish.glb")
+            bad_val = validate_glb(bad_glb)
+            self.assertFalse(bad_val["valid"])
+            self.assertTrue(any("WEIGHTS_0" in e for e in bad_val["errors"]), msg=bad_val["errors"])
 
 
 if __name__ == "__main__":

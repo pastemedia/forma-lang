@@ -4,14 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "formalang"
-version = "1.2.0"
-description = "FormaLang v1.2.0 — AI-native declarative, typed, parametric 3D modelling language"
+version = "1.3.0"
+description = "FormaLang v1.3.0 — AI-native declarative, typed, parametric 3D modelling language"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
 manifold = ["manifold3d>=3.0"]
 brep = ["cadquery-ocp"]
+trimesh = ["trimesh>=4.0"]
+all = ["manifold3d>=3.0", "cadquery-ocp", "trimesh>=4.0"]
 
 [project.scripts]
 forma = "formalang.cli:main"

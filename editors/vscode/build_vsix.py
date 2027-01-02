@@ -47,6 +47,6 @@ def build_vsix(ext_dir: Path, out_vsix: Path) -> Path:
 
 if __name__ == "__main__":
     here = Path(__file__).resolve().parent
-    out = here / "formalang-vscode-1.2.0.vsix"
+    out = here / "formalang-vscode-1.3.0.vsix"
     build_vsix(here, out)
     print(f"Built {out} ({out.stat().st_size:,} bytes)")
