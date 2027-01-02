@@ -1094,7 +1094,19 @@ model bad_bevel {
         names = {t["name"] for t in tl["result"]["tools"]}
         self.assertEqual(
             names,
-            {"forma_inspect", "forma_patch", "forma_solve_param", "forma_bom", "forma_metrology", "forma_check_interference", "forma_export", "forma_drawing"},
+            {
+                "forma_inspect",
+                "forma_patch",
+                "forma_solve_param",
+                "forma_bom",
+                "forma_metrology",
+                "forma_check_interference",
+                "forma_export",
+                "forma_drawing",
+                "forma_domain",
+                "forma_lod",
+                "forma_uv_check",
+            },
         )
 
     def test_62_mcp_tools_call_inspect_bom_metrology(self) -> None:
@@ -1686,6 +1698,111 @@ model l_fit {
             self.assertTrue(data["rigged"])
             self.assertEqual(data["joints"], 6)
             self.assertTrue(validate_glb(out_glb)["valid"])
+
+    def test_92_analytical_sdf_normals_and_kine_v1_1(self) -> None:
+        import struct
+        from formalang.domains import build_human_figure, build_quadruped_animal
+        from formalang.rigging import export_rigged_glb
+
+        with tempfile.TemporaryDirectory() as td:
+            for fn in (build_human_figure, build_quadruped_animal):
+                asset = fn()
+                self.assertIsNotNone(asset.vertex_normals)
+                self.assertEqual(asset.vertex_normals.shape, asset.mesh.vertices.shape)
+                self.assertEqual(asset.skinning_mode, "dqs")
+                out = Path(td) / f"{asset.name}.glb"
+                export_rigged_glb(asset, out)
+                raw = out.read_bytes()
+                jlen = struct.unpack_from("<I", raw, 12)[0]
+                gltf = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
+                self.assertEqual(gltf["asset"]["extras"]["kine_contract"], "omega.kine.rig/1.1")
+                self.assertEqual(gltf["asset"]["extras"]["skinning_mode"], "dqs")
+
+    def test_93_mcp_domain_lod_and_uv_check_tools(self) -> None:
+        from formalang.mcp_server import FormaMCPServer
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            srv = FormaMCPServer(allowed_roots=[ROOT, td_p])
+            out_glb = td_p / "mcp_fish.glb"
+            r_dom = srv.handle_message({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "forma_domain", "arguments": {"kind": "fish", "out": str(out_glb)}},
+            })
+            self.assertFalse(r_dom["result"]["isError"])
+            self.assertTrue(out_glb.is_file())
+
+            r_lod = srv.handle_message({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "forma_lod", "arguments": {"file": str(ROOT / "examples" / "table.forma")}},
+            })
+            self.assertFalse(r_lod["result"]["isError"])
+            self.assertGreater(len(r_lod["result"]["structuredContent"]["parts"]), 0)
+
+            r_uv = srv.handle_message({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "forma_uv_check", "arguments": {"file": str(ROOT / "examples" / "table.forma")}},
+            })
+            self.assertFalse(r_uv["result"]["isError"])
+            self.assertTrue(all(p["has_uvs"] and p["all_finite"] for p in r_uv["result"]["structuredContent"]["parts"]))
+
+    def test_94_forma_dsl_surface_and_grain_uv_builtins(self) -> None:
+        from formalang.geometry import collect_meshes, validate_mesh
+
+        src = """@version 1.2;
+model aero_bird_part {
+  param span: length = 400mm;
+  shape body = fusiform(320mm, 90mm, 100mm, 10);
+  shape wing = move(airfoil_wing(span, 120mm, 50mm, 80mm, 20mm), (30mm, 0mm, 10mm));
+  shape fth = move(feather_blade(120mm, 20mm, 2mm, 5mm), (200mm, -100mm, 20mm));
+  shape fin = move(fin_blade(80mm, 60mm, 4mm, 25mm), (0mm, -140mm, 30mm));
+  shape asm = grain_uv(group([body, wing, fth, fin]), 500mm);
+  output asm;
+}
+"""
+        fir = self.compiler.compile_source(src, filename="aero_bird_part.forma")
+        rep = self.evaluator.evaluate(fir)
+        ms = collect_meshes(rep.output)
+        self.assertEqual(len(ms), 4)
+        for m in ms:
+            t = validate_mesh(m)
+            self.assertTrue(t.is_watertight and t.is_manifold and t.is_consistently_oriented, msg=m.name)
+            self.assertIsNotNone(m.corner_uvs, msg=m.name)
+
+    def test_95_external_trimesh_oracle_validation(self) -> None:
+        import trimesh
+        from formalang.domains import build_fish
+        from formalang.export import export_glb
+        from formalang.rigging import export_rigged_glb
+
+        plate_src = (ROOT / "examples" / "mounting_plate.forma").read_text(encoding="utf-8")
+        rep = self.evaluator.evaluate(self.compiler.compile_source(plate_src, filename="mounting_plate.forma"))
+        with tempfile.TemporaryDirectory() as td:
+            plate_glb = Path(td) / "plate.glb"
+            export_glb(rep, plate_glb, write_manifest=False)
+            scene = trimesh.load(str(plate_glb), force="scene")
+            self.assertGreater(len(scene.geometry), 0)
+            mesh = list(scene.geometry.values())[0]
+            self.assertGreater(len(mesh.faces), 0)
+            self.assertTrue(np.all(np.isfinite(mesh.vertices)))
+
+            fish_glb = Path(td) / "fish.glb"
+            export_rigged_glb(build_fish(), fish_glb)
+            fscene = trimesh.load(str(fish_glb), force="scene")
+            self.assertGreater(len(fscene.geometry), 0)
+
+    def test_96_ai_benchmark_runner(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "benchmarks" / "ai_benchmark.py")],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertTrue(data["all_valid"])
+        self.assertEqual(data["fixtures_tested"], 5)
 
 
 if __name__ == "__main__":

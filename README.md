@@ -16,7 +16,7 @@ cd ../..
 pip install ".[manifold]"
 # Override with FORMA_CSG_BACKEND=omega_bsp to force the built-in C++17 BSP fallback
 
-# 3. Run the 91-test conformance & property suite
+# 3. Run the 96-test conformance & property suite (includes external trimesh oracle)
 python3 -m unittest tests/test_conformance.py -v
 
 # 4. Generate hybrid SDF/surface/rigged domain assets (human, animal, bird, fish, armchair, coupe)

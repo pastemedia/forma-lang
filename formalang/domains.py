@@ -27,6 +27,7 @@ def transform_geom(geom: IndexedMesh, op: str, arg: object) -> IndexedMesh:
         return transform_geometry(geom, "rotate", {"axis": axis, "angle_rad": angle_rad})  # type: ignore[return-value]
     return transform_geometry(geom, op, arg)  # type: ignore[arg-type,return-value]
 from .implicit import (
+    compute_sdf_normals,
     extract_sdf_mesh,
     sdf_capsule,
     sdf_ellipsoid,
@@ -144,8 +145,9 @@ def build_human_figure(
     full_sdf = sdf_smooth_union(body, sdf_mirror_x(limbs, slot="skin"), k=k * 0.75, slot="skin")
 
     mesh = extract_sdf_mesh(full_sdf, resolution=resolution, name="human_base_figure")
+    an_normals = compute_sdf_normals(full_sdf, mesh.vertices, eps=0.004 * h)
     mesh = unwrap_grain_aligned_box_uvs(mesh, grain_axis="z", tile_size_m=0.6)
-    return build_rigged_asset("human_base_figure", mesh, humanoid_skeleton(h))
+    return build_rigged_asset("human_base_figure", mesh, humanoid_skeleton(h), vertex_normals=an_normals)
 
 
 def build_quadruped_animal(
@@ -194,8 +196,9 @@ def build_quadruped_animal(
     full = sdf_smooth_union(body, sdf_mirror_x(sym, slot="fur"), k=k * 0.65, slot="fur")
 
     mesh = extract_sdf_mesh(full, resolution=resolution, name="quadruped_fox")
+    an_normals = compute_sdf_normals(full, mesh.vertices, eps=0.004 * L)
     mesh = unwrap_grain_aligned_box_uvs(mesh, grain_axis="y", tile_size_m=0.4)
-    return build_rigged_asset("quadruped_fox", mesh, quadruped_skeleton(L, H))
+    return build_rigged_asset("quadruped_fox", mesh, quadruped_skeleton(L, H), vertex_normals=an_normals)
 
 
 def build_bird(

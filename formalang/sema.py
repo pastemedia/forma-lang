@@ -644,6 +644,99 @@ class SemanticCompiler:
                 )
                 return tv
 
+            if op == "grain_uv":
+                if len(args) not in (1, 2) or args[0].kind not in (TypeKind.MESH_SOLID, TypeKind.MESH, TypeKind.GROUP):
+                    raise TypeAndSemaError("E2140", "grain_uv(shape[, tile_size]) expects (shape[, length])", span=call.span, operation=op)
+                tile_m = _require_length(args[1], "tile_size", op, call.span, positive=True) if len(args) == 2 else 0.5
+                inherited = node_slots.get(args[0].value, {})
+                _, tv = add_fir_node(
+                    node_name, "grain_uv", [args[0].value], {"tile_size_m": tile_m}, args[0].kind.value, call.span, inherited
+                )
+                return tv
+
+            if op == "airfoil_wing":
+                if len(args) != 5:
+                    raise TypeAndSemaError(
+                        "E2141", "airfoil_wing(span, root_chord, tip_chord, sweep_back, dihedral) expects 5 lengths", span=call.span, operation=op
+                    )
+                span_m = _require_length(args[0], "span", op, call.span, positive=True)
+                rc = _require_length(args[1], "root_chord", op, call.span, positive=True)
+                tc = _require_length(args[2], "tip_chord", op, call.span, positive=True)
+                sw = _require_length(args[3], "sweep_back", op, call.span, positive=False)
+                di = _require_length(args[4], "dihedral", op, call.span, positive=False)
+                _, tv = add_fir_node(
+                    node_name,
+                    "airfoil_wing",
+                    [],
+                    {"span": span_m, "root_chord": rc, "tip_chord": tc, "sweep_back": sw, "dihedral": di},
+                    TypeKind.MESH_SOLID.value,
+                    call.span,
+                    {},
+                )
+                return tv
+
+            if op == "feather_blade":
+                if len(args) != 4:
+                    raise TypeAndSemaError(
+                        "E2142", "feather_blade(length, width, thickness, camber) expects 4 lengths", span=call.span, operation=op
+                    )
+                ln = _require_length(args[0], "length", op, call.span, positive=True)
+                wd = _require_length(args[1], "width", op, call.span, positive=True)
+                th = _require_length(args[2], "thickness", op, call.span, positive=True)
+                cb = _require_length(args[3], "camber", op, call.span, positive=False)
+                _, tv = add_fir_node(
+                    node_name,
+                    "feather_blade",
+                    [],
+                    {"length": ln, "width": wd, "thickness": th, "camber": cb},
+                    TypeKind.MESH_SOLID.value,
+                    call.span,
+                    {},
+                )
+                return tv
+
+            if op == "fusiform":
+                if len(args) != 4:
+                    raise TypeAndSemaError(
+                        "E2143", "fusiform(length, max_width, max_height, stations) expects (length, length, length, int)", span=call.span, operation=op
+                    )
+                ln = _require_length(args[0], "length", op, call.span, positive=True)
+                mw = _require_length(args[1], "max_width", op, call.span, positive=True)
+                mh = _require_length(args[2], "max_height", op, call.span, positive=True)
+                st = args[3].as_int(call.span)
+                if st < 4:
+                    raise TypeAndSemaError("E2143", "fusiform requires stations >= 4", span=call.span, operation=op)
+                _, tv = add_fir_node(
+                    node_name,
+                    "fusiform",
+                    [],
+                    {"length": ln, "max_width": mw, "max_height": mh, "stations": min(st, 64)},
+                    TypeKind.MESH_SOLID.value,
+                    call.span,
+                    {},
+                )
+                return tv
+
+            if op == "fin_blade":
+                if len(args) != 4:
+                    raise TypeAndSemaError(
+                        "E2144", "fin_blade(base_length, height, thickness, sweep) expects 4 lengths", span=call.span, operation=op
+                    )
+                bl = _require_length(args[0], "base_length", op, call.span, positive=True)
+                ht = _require_length(args[1], "height", op, call.span, positive=True)
+                th = _require_length(args[2], "thickness", op, call.span, positive=True)
+                sw = _require_length(args[3], "sweep", op, call.span, positive=False)
+                _, tv = add_fir_node(
+                    node_name,
+                    "fin_blade",
+                    [],
+                    {"base_length": bl, "height": ht, "thickness": th, "sweep": sw},
+                    TypeKind.MESH_SOLID.value,
+                    call.span,
+                    {},
+                )
+                return tv
+
             if op == "heightfield":
                 if len(args) != 6:
                     raise TypeAndSemaError(

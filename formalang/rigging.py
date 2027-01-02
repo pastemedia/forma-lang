@@ -47,6 +47,8 @@ class RiggedAsset:
     skin_joints: np.ndarray  # (V, 4) uint16
     skin_weights: np.ndarray  # (V, 4) float32, rows sum to 1.0
     morph_targets: List[MorphTarget] = field(default_factory=list)
+    vertex_normals: Optional[np.ndarray] = None  # (V, 3) float64 analytical normals in Z-up
+    skinning_mode: str = "dqs"  # "dqs" (dual-quaternion) | "lbs" (linear blend skinning)
 
 
 # --- Standard Anatomical Skeleton Templates (Z-up, +Y forward, SI metres) ---
@@ -193,6 +195,8 @@ def build_rigged_asset(
     mesh: IndexedMesh,
     joints: List[Joint],
     morph_targets: Optional[List[MorphTarget]] = None,
+    vertex_normals: Optional[np.ndarray] = None,
+    skinning_mode: str = "dqs",
 ) -> RiggedAsset:
     j_idx, w_val = compute_distance_skin_weights(mesh.vertices, joints)
     return RiggedAsset(
@@ -202,6 +206,8 @@ def build_rigged_asset(
         skin_joints=j_idx,
         skin_weights=w_val,
         morph_targets=list(morph_targets or []),
+        vertex_normals=vertex_normals,
+        skinning_mode=skinning_mode,
     )
 
 
@@ -219,15 +225,20 @@ def export_rigged_glb(asset: RiggedAsset, out_path: Path) -> Path:
     j0 = np.ascontiguousarray(asset.skin_joints, dtype=np.uint16)
     w0 = np.ascontiguousarray(asset.skin_weights, dtype=np.float32)
 
-    # Compute smooth vertex normals in Y-up
-    v_nrm = np.zeros_like(pos_yup, dtype=np.float64)
-    tris = mesh.indices.astype(np.int64)
-    p64 = z_up_to_y_up(mesh.vertices)
-    fn = np.cross(p64[tris[:, 1]] - p64[tris[:, 0]], p64[tris[:, 2]] - p64[tris[:, 0]])
-    for k in range(3):
-        np.add.at(v_nrm, tris[:, k], fn)
-    nlen = np.linalg.norm(v_nrm, axis=1, keepdims=True)
-    nrm_yup = np.where(nlen > 1e-12, v_nrm / np.maximum(nlen, 1e-12), np.array([0.0, 1.0, 0.0])).astype(np.float32)
+    # Use analytical SDF normals when provided (smoother organic shading), else area-weighted face normals
+    if asset.vertex_normals is not None and asset.vertex_normals.shape == mesh.vertices.shape:
+        n_yup64 = z_up_to_y_up(asset.vertex_normals)
+        nlen = np.linalg.norm(n_yup64, axis=1, keepdims=True)
+        nrm_yup = np.where(nlen > 1e-12, n_yup64 / np.maximum(nlen, 1e-12), np.array([0.0, 1.0, 0.0])).astype(np.float32)
+    else:
+        v_nrm = np.zeros_like(pos_yup, dtype=np.float64)
+        tris = mesh.indices.astype(np.int64)
+        p64 = z_up_to_y_up(mesh.vertices)
+        fn = np.cross(p64[tris[:, 1]] - p64[tris[:, 0]], p64[tris[:, 2]] - p64[tris[:, 0]])
+        for k in range(3):
+            np.add.at(v_nrm, tris[:, k], fn)
+        nlen = np.linalg.norm(v_nrm, axis=1, keepdims=True)
+        nrm_yup = np.where(nlen > 1e-12, v_nrm / np.maximum(nlen, 1e-12), np.array([0.0, 1.0, 0.0])).astype(np.float32)
 
     bin_chunks: List[bytes] = []
     buffer_views: List[Dict[str, Any]] = []
@@ -341,8 +352,13 @@ def export_rigged_glb(asset: RiggedAsset, out_path: Path) -> Path:
         }
         if children_map[i]:
             node_obj["children"] = children_map[i]
-        if j.ik_role:
-            node_obj["extras"] = {"ik_role": j.ik_role}
+        if j.ik_role or j.rotation_limits_deg is not None:
+            ex: Dict[str, Any] = {}
+            if j.ik_role:
+                ex["ik_role"] = j.ik_role
+            if j.rotation_limits_deg is not None:
+                ex["rotation_limits_deg"] = [float(j.rotation_limits_deg[0]), float(j.rotation_limits_deg[1])]
+            node_obj["extras"] = ex
         nodes.append(node_obj)
 
     prim: Dict[str, Any] = {
@@ -366,7 +382,12 @@ def export_rigged_glb(asset: RiggedAsset, out_path: Path) -> Path:
         "asset": {
             "version": "2.0",
             "generator": "FormaLang v1.2.0 FormaRig",
-            "extras": {"kine_contract": "omega.kine.rig/1.0", "source_up": "Z", "delivery_up": "Y"},
+            "extras": {
+                "kine_contract": "omega.kine.rig/1.1",
+                "skinning_mode": asset.skinning_mode,
+                "source_up": "Z",
+                "delivery_up": "Y",
+            },
         },
         "scene": 0,
         "scenes": [{"nodes": [mesh_node_idx, root_joint_node]}],

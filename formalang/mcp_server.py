@@ -121,6 +121,44 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "required": ["file", "out"],
         },
     },
+    {
+        "name": "forma_domain",
+        "description": "Generate a parametric domain asset (human, animal, bird, fish, armchair, coupe) as a validated GLB (rigged when organic).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["human", "animal", "bird", "fish", "armchair", "coupe"]},
+                "out": {"type": "string"},
+            },
+            "required": ["kind", "out"],
+        },
+    },
+    {
+        "name": "forma_lod",
+        "description": "Generate multi-level LOD triangle counts and error bounds for a .forma model.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string"},
+                "ratios": {"type": "array", "items": {"type": "number"}, "default": [1.0, 0.5, 0.25]},
+                "entry": {"type": "string"},
+            },
+            "required": ["file"],
+        },
+    },
+    {
+        "name": "forma_uv_check",
+        "description": "Run grain-aligned UV unwrapping and UV quality diagnostics (finiteness, degenerate tris, span) on a .forma model.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string"},
+                "grain_axis": {"type": "string", "enum": ["auto", "x", "y", "z"], "default": "auto"},
+                "entry": {"type": "string"},
+            },
+            "required": ["file"],
+        },
+    },
 ]
 
 
@@ -155,6 +193,77 @@ class FormaMCPServer:
         return resolved
 
     def _call_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        if name == "forma_domain":
+            from .domains import (
+                build_bird,
+                build_designer_armchair,
+                build_fish,
+                build_human_figure,
+                build_quadruped_animal,
+                build_sports_coupe,
+            )
+            from .eval import EvaluationReport
+            from .fir import FIRDocument
+            from .geometry import collect_meshes, compute_bounds
+            from .rigging import export_rigged_glb
+
+            out_p = self._resolve_safe_path(args["out"], must_exist=False)
+            kind = str(args["kind"])
+            builders = {
+                "human": (build_human_figure, True),
+                "animal": (build_quadruped_animal, True),
+                "bird": (build_bird, True),
+                "fish": (build_fish, True),
+                "armchair": (build_designer_armchair, False),
+                "coupe": (build_sports_coupe, False),
+            }
+            if kind not in builders:
+                raise ValueError(f"Unsupported domain kind '{kind}'")
+            fn, is_rigged = builders[kind]
+            built = fn()
+            if is_rigged:
+                export_rigged_glb(built, out_p)
+                return {
+                    "status": "ok",
+                    "kind": kind,
+                    "rigged": True,
+                    "joints": len(built.joints),
+                    "morph_targets": [m.name for m in built.morph_targets],
+                    "triangles": int(len(built.mesh.indices)),
+                    "output": str(out_p),
+                }
+            bmin, bmax = compute_bounds(built)
+            parts = collect_meshes(built)
+            dummy_fir = FIRDocument(
+                schema_version="forma.ir/0.1",
+                source_version="1.2.0",
+                model_name=built.name,
+                source_file="<domain>",
+                source_sha256="domain",
+                coordinate_frame={"handedness": "right", "up": "Z", "length_unit": "m"},
+                parameters={},
+                nodes=[],
+                output_node_id="",
+                output_node_name=built.name,
+                graph_hash="domain",
+            )
+            rep = EvaluationReport(
+                fir=dummy_fir,
+                output=built,
+                representation="Group",
+                bounds_min=bmin,
+                bounds_max=bmax,
+                volume_m3=0.0,
+                total_vertices=sum(len(m.vertices) for m in parts),
+                total_triangles=sum(len(m.indices) for m in parts),
+                node_count=len(parts),
+                cache_hits=0,
+                cache_misses=0,
+                elapsed_ms=0.0,
+            )
+            export_glb(rep, out_p, write_manifest=False)
+            return {"status": "ok", "kind": kind, "rigged": False, "parts": len(parts), "output": str(out_p)}
+
         fp = self._resolve_safe_path(args["file"], must_exist=True)
         src = fp.read_text(encoding="utf-8")
         entry = args.get("entry")
@@ -199,6 +308,29 @@ class FormaMCPServer:
             return compute_precision_metrology(rep)
         if name == "forma_check_interference":
             return check_assembly_interference(rep, tolerance_mm=float(args.get("tolerance_mm", 0.01)))
+        if name == "forma_lod":
+            from .geometry import collect_meshes
+            from .uv_lod import build_lod_chain
+
+            ratios = tuple(float(r) for r in args.get("ratios", [1.0, 0.5, 0.25]))
+            part_lods = []
+            for m in collect_meshes(rep.output):
+                chain = build_lod_chain(m, ratios=ratios)
+                part_lods.append({
+                    "part": m.name,
+                    "levels": [{k: v for k, v in lv.items() if k != "mesh"} for lv in chain],
+                })
+            return {"status": "ok", "model_name": rep.fir.model_name, "parts": part_lods}
+        if name == "forma_uv_check":
+            from .geometry import collect_meshes
+            from .uv_lod import unwrap_grain_aligned_box_uvs, uv_diagnostics
+
+            axis = str(args.get("grain_axis", "auto"))
+            checks = []
+            for m in collect_meshes(rep.output):
+                mu = unwrap_grain_aligned_box_uvs(m, grain_axis=axis)
+                checks.append({"part": m.name, **uv_diagnostics(mu)})
+            return {"status": "ok", "model_name": rep.fir.model_name, "grain_axis": axis, "parts": checks}
         if name == "forma_drawing":
             fmt = str(args.get("format", "svg"))
             out_p = self._resolve_safe_path(args["out"], must_exist=False)

@@ -1,0 +1,10 @@
+[package]
+name = "omega-geometry-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Omega Geometry SDK Rust foundation crate (ADR-001) — f64 math, AABB, indexed mesh topology & signed volume"
+license = "MIT"
+
+[lib]
+name = "omega_geometry_rs"
+path = "src/lib.rs"

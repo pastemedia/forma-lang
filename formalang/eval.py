@@ -308,6 +308,64 @@ class GeometryEvaluator:
             if not isinstance(child, IndexedMesh):
                 raise GeometryError("E3141", "simplify requires MeshSolid or Mesh operand", operation=op)
             return simplify_mesh(child, float(p["target_ratio"]))
+        if op == "grain_uv":
+            from .uv_lod import unwrap_grain_aligned_box_uvs
+
+            tile_m = float(p["tile_size_m"])
+
+            def _apply_grain(g: GeometryValue) -> GeometryValue:
+                if isinstance(g, IndexedMesh):
+                    return unwrap_grain_aligned_box_uvs(g, grain_axis="auto", tile_size_m=tile_m)
+                if isinstance(g, GeometryGroup):
+                    return GeometryGroup(children=[_apply_grain(c) for c in g.children], name=g.name)
+                return g
+
+            return _apply_grain(values[node.operand_ids[0]])
+        if op == "airfoil_wing":
+            from .surface import make_swept_wing
+
+            return make_swept_wing(
+                span=float(p["span"]),
+                root_chord=float(p["root_chord"]),
+                tip_chord=float(p["tip_chord"]),
+                sweep_back=float(p["sweep_back"]),
+                dihedral=float(p["dihedral"]),
+                slot=slot,
+                name=node.name,
+            )
+        if op == "feather_blade":
+            from .surface import make_feather_blade
+
+            return make_feather_blade(
+                length=float(p["length"]),
+                width=float(p["width"]),
+                thickness=float(p["thickness"]),
+                camber=float(p["camber"]),
+                slot=slot,
+                name=node.name,
+            )
+        if op == "fusiform":
+            from .surface import make_fusiform_loft
+
+            return make_fusiform_loft(
+                length=float(p["length"]),
+                max_width=float(p["max_width"]),
+                max_height=float(p["max_height"]),
+                stations=int(p["stations"]),
+                slot=slot,
+                name=node.name,
+            )
+        if op == "fin_blade":
+            from .surface import make_fin_blade
+
+            return make_fin_blade(
+                base_length=float(p["base_length"]),
+                height=float(p["height"]),
+                thickness=float(p["thickness"]),
+                sweep=float(p["sweep"]),
+                slot=slot,
+                name=node.name,
+            )
         if op == "heightfield":
             return make_heightfield(
                 float(p["width"]), float(p["depth"]), float(p["max_height"]), int(p["rows"]), int(p["cols"]), int(p["seed"]), slot=slot

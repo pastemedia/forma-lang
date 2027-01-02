@@ -234,8 +234,18 @@ def occt_export_analytic_step(report: EvaluationReport, out_path: Path) -> Optio
     try:
         from OCP.BRep import BRep_Builder  # type: ignore
         from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse  # type: ignore
-        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # type: ignore
-        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere  # type: ignore
+        from OCP.BRepBuilderAPI import (  # type: ignore
+            BRepBuilderAPI_MakeFace,
+            BRepBuilderAPI_MakePolygon,
+            BRepBuilderAPI_Transform,
+        )
+        from OCP.BRepPrimAPI import (  # type: ignore
+            BRepPrimAPI_MakeBox,
+            BRepPrimAPI_MakeCylinder,
+            BRepPrimAPI_MakePrism,
+            BRepPrimAPI_MakeRevol,
+            BRepPrimAPI_MakeSphere,
+        )
         from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec  # type: ignore
         from OCP.IFSelect import IFSelect_RetDone  # type: ignore
         from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer  # type: ignore
@@ -249,6 +259,16 @@ def occt_export_analytic_step(report: EvaluationReport, out_path: Path) -> Optio
         return None
 
     cache: Dict[str, Any] = {}
+
+    def _make_face_xy(pts_2d: Any) -> Any:
+        poly = BRepBuilderAPI_MakePolygon()
+        for pt in pts_2d:
+            poly.Add(gp_Pnt(float(pt[0]) * 1000.0, float(pt[1]) * 1000.0, 0.0))
+        poly.Close()
+        if not poly.IsDone():
+            return None
+        face = BRepBuilderAPI_MakeFace(poly.Wire())
+        return face.Face() if face.IsDone() else None
 
     def _eval(nid: str) -> Any:
         if nid in cache:
@@ -270,6 +290,30 @@ def occt_export_analytic_step(report: EvaluationReport, out_path: Path) -> Optio
         elif op == "sphere":
             r = float(p["r"]) * 1000.0
             shape = BRepPrimAPI_MakeSphere(r).Shape()
+        elif op == "extrude" and len(ops) == 1:
+            prof_node = node_map.get(ops[0])
+            if prof_node is None or "points" not in prof_node.typed_parameters:
+                return None
+            face = _make_face_xy(prof_node.typed_parameters["points"])
+            if face is None:
+                return None
+            h = float(p["h"]) * 1000.0
+            shape = BRepPrimAPI_MakePrism(face, gp_Vec(0.0, 0.0, h)).Shape()
+        elif op == "revolve" and len(ops) == 1:
+            prof_node = node_map.get(ops[0])
+            if prof_node is None or "points" not in prof_node.typed_parameters:
+                return None
+            poly = BRepBuilderAPI_MakePolygon()
+            for pt in prof_node.typed_parameters["points"]:
+                poly.Add(gp_Pnt(float(pt[0]) * 1000.0, 0.0, float(pt[1]) * 1000.0))
+            poly.Close()
+            if not poly.IsDone():
+                return None
+            face = BRepBuilderAPI_MakeFace(poly.Wire())
+            if not face.IsDone():
+                return None
+            ang = float(p.get("angle", 2.0 * math.pi))
+            shape = BRepPrimAPI_MakeRevol(face.Face(), gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0)), ang).Shape()
         elif op == "move" and len(ops) == 1:
             child = _eval(ops[0])
             if child is None:
